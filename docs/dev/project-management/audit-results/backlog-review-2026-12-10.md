@@ -68,6 +68,7 @@ Inventory: `backlog/` holds only `NNNNN-{slug}-v{n}.md` files. `wip/`, `hold/`, 
 - No PRD decides the fate of discovery 00001 (superseded or still the plan).
 - 00006 has no regression test (see Blocking).
 - This repo has no project capsule, AGENTS.md or CLAUDE.md, and `.gitignore` still lists the retired `dev/local/`.
+- 2026-12-10, intake (no PRD yet): `scripts/release-plugin` has no branch guard and publishes no GitHub Release. Wanted: (1) a guard before any change that aborts unless the plugin repo is on `master` and fast-forwarded to `origin/master` (`git pull --ff-only`), naming the branch on failure; (2) a publish step after the tag push that runs `gh release create "v$VERSION" --title "v$VERSION" --notes "<that version's CHANGELOG section>"`, fails loud, and can be re-run without re-tagging. Sources: claude-git-ferry PRD 00004 (split on 2026-12-10; it keeps `dev/bin/print-release-notes`, which prints one version's section) and claude-strunk PRD 00006 (now in claude-strunk `prds/hold/`). The backfill of Releases for past tags is an attended one-off after (2) ships. This repo's backlog PRD 00006 edits the same script; sequence the two.
 
 ## End state after this batch
 
