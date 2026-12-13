@@ -28,7 +28,7 @@
         "source": "url",
         "url": "https://github.com/buvis/claude-strunk.git"
       },
-      "description": "Code-craft skills for Claude Code: idiomatic patterns and disciplined testing for Python, Rust, and Svelte",
+      "description": "Code-craft skills for Claude Code: idiomatic patterns and disciplined testing for Python, Rust, and the web",
       "version": "0.2.0"
     },
     {
