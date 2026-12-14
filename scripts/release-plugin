@@ -90,6 +90,14 @@ if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
   exit 1
 fi
 
+step "checking plugin repo is on master and up to date with origin/master"
+BRANCH=$(git -C "$REPO_ROOT" branch --show-current)
+if [ "$BRANCH" != "master" ]; then
+  echo "Error: plugin repo is on branch '${BRANCH:-(detached HEAD)}' - release only from master" >&2
+  exit 1
+fi
+git -C "$REPO_ROOT" pull --ff-only origin master
+
 step "checking CHANGELOG.md has [Unreleased] entries"
 grep -q '^## \[Unreleased\]' "$CHANGELOG" || { echo "Error: no [Unreleased] section in CHANGELOG.md" >&2; exit 1; }
 UNRELEASED=$(awk '/^## \[Unreleased\]/{found=1; next} /^## \[/{exit} found{print}' "$CHANGELOG")
