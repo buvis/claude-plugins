@@ -14,3 +14,4 @@
 {"id":"0feac90e","ended_at":1797238184,"elapsed_s":475,"outcome":"ok","detail":null}
 {"id":"e38adc2c","ended_at":1797238184,"elapsed_s":475,"outcome":"ok","detail":null}
 {"kind":"handoff","site":"review","edge":"leave","at":1797238273,"phase":"review","prd":"00006-report-release-partial-state-v1.md"}
+{"id":"9fc7d0c3","kind":"pat","task":"2","queued_at":1797238400,"prompt_bytes":7174}

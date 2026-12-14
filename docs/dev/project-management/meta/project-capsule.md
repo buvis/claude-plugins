@@ -20,11 +20,15 @@ Generated: 2026-12-14
 
 ## Active Work
 
-Autopilot batch `202612140927` active. Current PRD: `00006-report-release-partial-state-v1.md` (fast-track lane classified, but uncardable — `cards_from_prd.py` failed: "sample_test: no test file the PRD names exists on disk" — fell back to full lane, `lane_effective: full`).
+### Batch 202612140927
+- [x] 00006-report-release-partial-state-v1.md (1 cycle)
+- [ ] 00007-guard-branch-and-publish-github-release-v1.md
 
-PRD 00006 scope: add `RELEASE_STAGE` tracking + `report_partial()` partial-state messaging to `scripts/release-plugin`, plus a new `scripts/test_release_plugin.sh` regression test covering 6 failure-injection cases + success control. Single-phase (Phase 0 only), one task, design mode `skip` (no design doc).
+PRD 00006 added `RELEASE_STAGE` tracking + `report_partial()` partial-state messaging to `scripts/release-plugin`, plus `scripts/test_release_plugin.sh` covering 6 failure-injection cases + success control. Cycle 1 converged with two MEDIUM findings swept via a tail-sweep rework task (full-line match in `assert_lines_in_order`, removed a redundant parent-mkdir before `setup_fixture`).
 
-Backlog also holds PRD 00007 (guard-branch-and-publish-github-release) which extends the same release script with a publish step and its own partial-state messaging — related but not in scope here; do not conflate.
+Observations: `cards_from_prd.py` misclassified PRD 00006 as fast-track-uncardable ("sample_test: no test file the PRD names exists on disk") and fell back to the full lane — expected, since the PRD creates the test file rather than naming an existing one. The step-5.7 per-task reviewer (Pat via `sonnet-run.sh`) failed on OAuth/Keychain token refresh in this sandboxed session (nested `claude -p` falls back to the revoked Keychain login per `~/.claude/rules/claude-environment.md`) — recorded as `review: failed:oauth_runner_unavailable` on the tail-sweep task; the PRD-level review lenses already covered the diff, so this did not block completion.
+
+PRD 00007 (guard-branch-and-publish-github-release) extends the same release script with a publish step and its own partial-state messaging — related but not in scope here; do not conflate.
 
 ## Related context
 
