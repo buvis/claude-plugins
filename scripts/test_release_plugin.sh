@@ -56,7 +56,7 @@ assert_lines_in_order() {
   local prev_line=0
   local needle line
   for needle in "$@"; do
-    line="$(grep -nF -- "$needle" "$file" | head -1 | cut -d: -f1)"
+    line="$(grep -nFx -- "$needle" "$file" | head -1 | cut -d: -f1)"
     [ -n "$line" ] || fail "$case_name" "$needle" "$file"
     if [ "$line" -le "$prev_line" ]; then
       fail "$case_name" "$needle (expected after line $prev_line)" "$file"
@@ -144,7 +144,6 @@ run_release() {
 
 # --- Case 1: plugin master push rejected, before any push succeeds ---
 case_dir="$ROOT/plugin-master-push-rejected"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -164,7 +163,6 @@ assert_exit_nonzero "plugin-master-push-rejected" "$status"
 
 # --- Case 2: tag push rejected, after master push already succeeded ---
 case_dir="$ROOT/tag-push-rejected"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -191,7 +189,6 @@ assert_exit_nonzero "tag-push-rejected" "$status"
 
 # --- Case 3: no central marketplace entry was stamped ---
 case_dir="$ROOT/no-central-entry"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" no
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -207,7 +204,6 @@ assert_exit_eq "no-central-entry" "$status" 1
 
 # --- Case 4: the stamp operation changed another plugin's entry too ---
 case_dir="$ROOT/other-entry-changed"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -231,7 +227,6 @@ assert_exit_eq "other-entry-changed" "$status" 1
 
 # --- Case 5: marketplace commit rejected ---
 case_dir="$ROOT/marketplace-commit-rejected"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -252,7 +247,6 @@ assert_exit_nonzero "marketplace-commit-rejected" "$status"
 
 # --- Case 6: marketplace push rejected ---
 case_dir="$ROOT/marketplace-push-rejected"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
@@ -275,7 +269,6 @@ assert_exit_nonzero "marketplace-push-rejected" "$status"
 
 # --- Case 7: success control (no failure injected) ---
 case_dir="$ROOT/success-control"
-mkdir -p "$case_dir"
 setup_fixture "$case_dir" yes
 plugin="$case_dir/plugin"
 market="$case_dir/market"
