@@ -322,5 +322,99 @@ assert_exit_eq "success-control" "$status" 0
 assert_contains "success-control" "released demo v0.1.1" "$out"
 assert_not_contains "success-control" "PARTIAL" "$err"
 
+# --- Case 8: wrong branch ---
+case_dir="$ROOT/wrong-branch"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$plugin" checkout -q -b feature/x
+
+out="$ROOT/case8.out"; err="$ROOT/case8.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "wrong-branch" "Error: plugin repo is on branch 'feature/x' - release only from master" "$err"
+assert_exit_nonzero "wrong-branch" "$status"
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "wrong-branch" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "wrong-branch" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 9: detached HEAD ---
+case_dir="$ROOT/detached-head"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$plugin" checkout -q --detach
+
+out="$ROOT/case9.out"; err="$ROOT/case9.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "detached-head" "Error: plugin repo is on branch '(detached HEAD)' - release only from master" "$err"
+assert_exit_nonzero "detached-head" "$status"
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "detached-head" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "detached-head" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 10: local ahead of origin/master ---
+case_dir="$ROOT/local-ahead"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+echo "extra" > "$plugin/extra.txt"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "local ahead commit"
+
+out="$ROOT/case10.out"; err="$ROOT/case10.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_exit_eq "local-ahead" "$status" 0
+
+# --- Case 11: local behind origin/master ---
+case_dir="$ROOT/local-behind"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/plugin.git" "$scratch"
+echo "remote-ahead" > "$scratch/remote.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q -m "remote ahead commit"
+git -C "$scratch" push -q origin master
+remote_sha=$(git -C "$scratch" rev-parse HEAD)
+
+out="$ROOT/case11.out"; err="$ROOT/case11.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_exit_eq "local-behind" "$status" 0
+release_sha=$(git -C "$plugin" rev-parse HEAD)
+parent_sha=$(git -C "$plugin" log --format=%P -1 "$release_sha")
+[ "$parent_sha" = "$remote_sha" ] || fail "local-behind" "release commit parent $remote_sha, got $parent_sha" "$err"
+
+# --- Case 12: diverged from origin/master ---
+case_dir="$ROOT/diverged"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+echo "local-diverge" > "$plugin/local.txt"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "local diverge commit"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/plugin.git" "$scratch"
+echo "remote-diverge" > "$scratch/remote.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q -m "remote diverge commit"
+git -C "$scratch" push -q origin master
+
+out="$ROOT/case12.out"; err="$ROOT/case12.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "diverged" "[release] FAILED during: checking plugin repo is on master and up to date with origin/master" "$err"
+assert_exit_nonzero "diverged" "$status"
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "diverged" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "diverged" "no tags in plugin.git, found: $tags" "$err"
+
 echo "All release-plugin partial-release report cases passed."
 exit 0
