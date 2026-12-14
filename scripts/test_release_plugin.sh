@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# Regression test for scripts/release-plugin's partial-release reporting.
+#
+# Runs a copy of scripts/release-plugin against throwaway git repos with
+# local bare remotes, injects one failure per case, and asserts the exact
+# stderr lines and exit codes the partial-release report must produce.
+#
+# No test framework: plain bash/POSIX, mktemp, git, jq.
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REAL_RELEASE_SCRIPT="$SCRIPT_DIR/release-plugin"
+
+ROOT="$(mktemp -d)"
+ROOT="$(cd "$ROOT" && pwd -P)"
+trap 'rm -rf "$ROOT"' EXIT
+
+cat > "$ROOT/gitconfig" <<'EOF'
+[user]
+	name = Test User
+	email = test@example.com
+[init]
+	defaultBranch = master
+EOF
+
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL="$ROOT/gitconfig"
+
+fail() {
+  local case_name="$1" expected="$2" actual_file="$3"
+  echo "FAIL [$case_name]" >&2
+  echo "expected to find: $expected" >&2
+  echo "--- captured stderr ---" >&2
+  cat "$actual_file" >&2
+  echo "-----------------------" >&2
+  exit 1
+}
+
+assert_contains() {
+  local case_name="$1" needle="$2" file="$3"
+  grep -qF -- "$needle" "$file" || fail "$case_name" "$needle" "$file"
+}
+
+assert_not_contains() {
+  local case_name="$1" needle="$2" file="$3"
+  if grep -qF -- "$needle" "$file"; then
+    fail "$case_name" "ABSENT: $needle" "$file"
+  fi
+}
+
+# Asserts that each needle appears in file, in increasing line order.
+assert_lines_in_order() {
+  local case_name="$1" file="$2"
+  shift 2
+  local prev_line=0
+  local needle line
+  for needle in "$@"; do
+    line="$(grep -nF -- "$needle" "$file" | head -1 | cut -d: -f1)"
+    [ -n "$line" ] || fail "$case_name" "$needle" "$file"
+    if [ "$line" -le "$prev_line" ]; then
+      fail "$case_name" "$needle (expected after line $prev_line)" "$file"
+    fi
+    prev_line="$line"
+  done
+}
+
+assert_exit_nonzero() {
+  local case_name="$1" status="$2"
+  if [ "$status" -eq 0 ]; then
+    echo "FAIL [$case_name]: expected non-zero exit, got $status" >&2
+    exit 1
+  fi
+}
+
+assert_exit_eq() {
+  local case_name="$1" status="$2" expected="$3"
+  if [ "$status" -ne "$expected" ]; then
+    echo "FAIL [$case_name]: expected exit $expected, got $status" >&2
+    exit 1
+  fi
+}
+
+# Builds a fresh plugin+market fixture pair under "$1".
+# "$2" is "yes" if the market's marketplace.json should carry a demo entry,
+# "no" if it should carry only the unrelated "other" entry.
+setup_fixture() {
+  local case_dir="$1" include_demo="$2"
+  local plugin="$case_dir/plugin"
+  local market="$case_dir/market"
+  local plugin_bare="$case_dir/plugin.git"
+  local market_bare="$case_dir/market.git"
+
+  mkdir -p "$plugin/.claude-plugin" "$plugin/dev/bin" "$market/.claude-plugin" "$market/scripts"
+
+  cat > "$plugin/.claude-plugin/plugin.json" <<'EOF'
+{"name": "demo", "version": "0.1.0", "description": "demo plugin"}
+EOF
+  cat > "$plugin/.claude-plugin/marketplace.json" <<'EOF'
+{"plugins": [{"name": "demo", "version": "0.1.0"}]}
+EOF
+  cat > "$plugin/CHANGELOG.md" <<'EOF'
+## [Unreleased]
+
+### Fixed
+
+- fixed a thing
+EOF
+
+  git init -q -b master "$plugin"
+  git -C "$plugin" add -A
+  git -C "$plugin" commit -q -m "init"
+
+  git init -q --bare "$plugin_bare"
+  git -C "$plugin" remote add origin "$plugin_bare"
+
+  if [ "$include_demo" = "yes" ]; then
+    cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
+{"plugins": [{"name": "demo", "version": "0.1.0"}, {"name": "other", "version": "1.0.0"}]}
+EOF
+  else
+    cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
+{"plugins": [{"name": "other", "version": "1.0.0"}]}
+EOF
+  fi
+  cp "$REAL_RELEASE_SCRIPT" "$market/scripts/release-plugin"
+  chmod 755 "$market/scripts/release-plugin"
+
+  git init -q -b master "$market"
+  git -C "$market" add -A
+  git -C "$market" commit -q -m "init"
+
+  git init -q --bare "$market_bare"
+  git -C "$market" remote add origin "$market_bare"
+}
+
+# Runs the fixture's own release-plugin copy from inside its plugin repo.
+# Writes stdout/stderr to the given files and returns the exit status.
+run_release() {
+  local plugin_dir="$1" out_file="$2" err_file="$3"
+  ( cd "$plugin_dir" && "../market/scripts/release-plugin" patch ) >"$out_file" 2>"$err_file"
+  return $?
+}
+
+# --- Case 1: plugin master push rejected, before any push succeeds ---
+case_dir="$ROOT/plugin-master-push-rejected"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+mkdir -p "$case_dir/plugin.git/hooks"
+cat > "$case_dir/plugin.git/hooks/pre-receive" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$case_dir/plugin.git/hooks/pre-receive"
+
+out="$ROOT/case1.out"; err="$ROOT/case1.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "plugin-master-push-rejected" "[release] FAILED during: pushing master + tag" "$err"
+assert_not_contains "plugin-master-push-rejected" "PARTIAL" "$err"
+assert_exit_nonzero "plugin-master-push-rejected" "$status"
+
+# --- Case 2: tag push rejected, after master push already succeeded ---
+case_dir="$ROOT/tag-push-rejected"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+mkdir -p "$case_dir/plugin.git/hooks"
+cat > "$case_dir/plugin.git/hooks/pre-receive" <<'EOF'
+#!/bin/sh
+while read -r old new ref; do
+  case "$ref" in
+    refs/tags/*) exit 1 ;;
+  esac
+done
+exit 0
+EOF
+chmod +x "$case_dir/plugin.git/hooks/pre-receive"
+
+out="$ROOT/case2.out"; err="$ROOT/case2.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "tag-push-rejected" "$err" \
+  "[release] FAILED during: pushing master + tag" \
+  "[release] PARTIAL: step \"pushing master + tag\" failed after demo master was pushed. Tag v0.1.1 is not pushed and the central marketplace is not bumped." \
+  "[release] Finish by hand: in $plugin push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+assert_exit_nonzero "tag-push-rejected" "$status"
+
+# --- Case 3: no central marketplace entry was stamped ---
+case_dir="$ROOT/no-central-entry"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" no
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case3.out"; err="$ROOT/case3.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "no-central-entry" "$err" \
+  "Error: no central marketplace entry named demo was stamped to v0.1.1" \
+  "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+assert_exit_eq "no-central-entry" "$status" 1
+
+# --- Case 4: the stamp operation changed another plugin's entry too ---
+case_dir="$ROOT/other-entry-changed"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+cat > "$plugin/dev/bin/release-build" <<EOF
+#!/usr/bin/env bash
+jq '(.plugins[] | select(.name=="other") | .version) = "9.9.9"' "$market/.claude-plugin/marketplace.json" > "$market/.claude-plugin/marketplace.json.tmp"
+mv "$market/.claude-plugin/marketplace.json.tmp" "$market/.claude-plugin/marketplace.json"
+EOF
+chmod 755 "$plugin/dev/bin/release-build"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "add release-build"
+
+out="$ROOT/case4.out"; err="$ROOT/case4.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "other-entry-changed" "$err" \
+  "Error: central stamp changed other plugins' entries - reverting, not pushing" \
+  "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+assert_exit_eq "other-entry-changed" "$status" 1
+
+# --- Case 5: marketplace commit rejected ---
+case_dir="$ROOT/marketplace-commit-rejected"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+cat > "$market/.git/hooks/pre-commit" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$market/.git/hooks/pre-commit"
+
+out="$ROOT/case5.out"; err="$ROOT/case5.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "marketplace-commit-rejected" "$err" \
+  "[release] FAILED during: committing central marketplace bump for demo" \
+  "[release] PARTIAL: step \"committing central marketplace bump for demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+assert_exit_nonzero "marketplace-commit-rejected" "$status"
+
+# --- Case 6: marketplace push rejected ---
+case_dir="$ROOT/marketplace-push-rejected"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+mkdir -p "$case_dir/market.git/hooks"
+cat > "$case_dir/market.git/hooks/pre-receive" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$case_dir/market.git/hooks/pre-receive"
+
+out="$ROOT/case6.out"; err="$ROOT/case6.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "marketplace-push-rejected" "$err" \
+  "[release] FAILED during: pushing marketplace" \
+  "[release] PARTIAL: step \"pushing marketplace\" failed after demo v0.1.1 was pushed and tagged. The central marketplace bump is committed but not pushed." \
+  "[release] Finish by hand in $market: push the committed marketplace bump with git push origin master."
+assert_not_contains "marketplace-push-rejected" "set the" "$err"
+assert_exit_nonzero "marketplace-push-rejected" "$status"
+
+# --- Case 7: success control (no failure injected) ---
+case_dir="$ROOT/success-control"
+mkdir -p "$case_dir"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case7.out"; err="$ROOT/case7.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_exit_eq "success-control" "$status" 0
+assert_contains "success-control" "released demo v0.1.1" "$out"
+assert_not_contains "success-control" "PARTIAL" "$err"
+
+echo "All release-plugin partial-release report cases passed."
+exit 0
