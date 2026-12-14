@@ -91,7 +91,35 @@ setup_fixture() {
   local plugin_bare="$case_dir/plugin.git"
   local market_bare="$case_dir/market.git"
 
-  mkdir -p "$plugin/.claude-plugin" "$plugin/dev/bin" "$market/.claude-plugin" "$market/scripts"
+  mkdir -p "$plugin/.claude-plugin" "$plugin/dev/bin" "$market/.claude-plugin" "$market/scripts" \
+    "$case_dir/bin" "$case_dir/gh-control"
+
+  # Fake gh: logs every call's args to gh.log, then answers from gh-control/
+  # control files (presence of "unauthenticated", "release-exists", or
+  # "create-fails" flips that call's exit code); any other subcommand exits 2.
+  cat > "$case_dir/bin/gh" <<EOF
+#!/bin/sh
+echo "\$@" >> "$case_dir/gh.log"
+case "\$1 \$2" in
+  "auth status")
+    [ -f "$case_dir/gh-control/unauthenticated" ] && exit 1
+    exit 0
+    ;;
+  "release view")
+    [ -f "$case_dir/gh-control/release-exists" ] && exit 0
+    exit 1
+    ;;
+  "release create")
+    [ -f "$case_dir/gh-control/create-fails" ] && exit 1
+    exit 0
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+EOF
+  chmod +x "$case_dir/bin/gh"
+  export PATH="$case_dir/bin:$PATH"
 
   cat > "$plugin/.claude-plugin/plugin.json" <<'EOF'
 {"name": "demo", "version": "0.1.0", "description": "demo plugin"}
@@ -105,6 +133,18 @@ EOF
 ### Fixed
 
 - fixed a thing
+
+## [0.1.10] - 2026-02-01
+
+### Added
+
+- added a thing
+
+## [0.1.0] - 2026-01-01
+
+### Added
+
+- initial release
 EOF
 
   git init -q -b master "$plugin"
@@ -113,6 +153,7 @@ EOF
 
   git init -q --bare "$plugin_bare"
   git -C "$plugin" remote add origin "$plugin_bare"
+  git -C "$plugin" push -q origin master
 
   if [ "$include_demo" = "yes" ]; then
     cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
@@ -132,6 +173,7 @@ EOF
 
   git init -q --bare "$market_bare"
   git -C "$market" remote add origin "$market_bare"
+  git -C "$market" push -q origin master
 }
 
 # Runs the fixture's own release-plugin copy from inside its plugin repo.
