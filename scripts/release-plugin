@@ -29,12 +29,30 @@ CHANGELOG="$REPO_ROOT/CHANGELOG.md"
 PACKAGE_JSON="$REPO_ROOT/package.json"
 
 CURRENT_STEP=""
+RELEASE_STAGE=""
+report_partial() {
+  case "$RELEASE_STAGE" in
+    master-pushed)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master." >&2
+      ;;
+    plugin-pushed)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace is not bumped." >&2
+      echo "[release] Finish by hand in $MARKETPLACE_ROOT: set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master." >&2
+      ;;
+    marketplace-committed)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace bump is committed but not pushed." >&2
+      echo "[release] Finish by hand in $MARKETPLACE_ROOT: push the committed marketplace bump with git push origin master." >&2
+      ;;
+  esac
+}
 on_error() {
   local exit_code=$?
   local line=$1
   echo "" >&2
   [ -n "$CURRENT_STEP" ] && echo "[release] FAILED during: $CURRENT_STEP" >&2
   echo "[release] exit $exit_code at line $line" >&2
+  report_partial
   exit "$exit_code"
 }
 trap 'on_error $LINENO' ERR
@@ -137,7 +155,9 @@ git -C "$REPO_ROOT" tag -a "v$VERSION" -m "v$VERSION"
 
 step "pushing master + tag"
 git -C "$REPO_ROOT" push origin master
+RELEASE_STAGE="master-pushed"
 git -C "$REPO_ROOT" push origin "v$VERSION"
+RELEASE_STAGE="plugin-pushed"
 
 step "bumping central marketplace entry for $PLUGIN_NAME to v$VERSION"
 jq --arg name "$PLUGIN_NAME" --arg v "$VERSION" '
@@ -150,6 +170,7 @@ STAMPED=$(jq -r --arg name "$PLUGIN_NAME" '.plugins[] | select(.name == $name).v
 if [ "$STAMPED" != "$VERSION" ]; then
   echo "Error: no central marketplace entry named $PLUGIN_NAME was stamped to v$VERSION" >&2
   git -C "$MARKETPLACE_ROOT" checkout -- .claude-plugin/marketplace.json
+  report_partial
   exit 1
 fi
 if ! git -C "$MARKETPLACE_ROOT" show HEAD:.claude-plugin/marketplace.json \
@@ -157,11 +178,14 @@ if ! git -C "$MARKETPLACE_ROOT" show HEAD:.claude-plugin/marketplace.json \
     | cmp -s - <(jq --arg name "$PLUGIN_NAME" '[.plugins[] | select(.name != $name)]' "$MARKETPLACE"); then
   echo "Error: central stamp changed other plugins' entries - reverting, not pushing" >&2
   git -C "$MARKETPLACE_ROOT" checkout -- .claude-plugin/marketplace.json
+  report_partial
   exit 1
 fi
 
+step "committing central marketplace bump for $PLUGIN_NAME"
 git -C "$MARKETPLACE_ROOT" add .claude-plugin/marketplace.json
 git -C "$MARKETPLACE_ROOT" commit -m "chore: bump $PLUGIN_NAME to v$VERSION"
+RELEASE_STAGE="marketplace-committed"
 
 step "pushing marketplace"
 git -C "$MARKETPLACE_ROOT" push origin master
