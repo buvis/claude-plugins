@@ -3,11 +3,12 @@
 #
 # Called from a plugin repo's dev/bin/release shim with CWD = that repo root:
 #   dev/bin/release [patch|minor|major]   (default: patch)
+#   dev/bin/release publish <version>      (GitHub Release of an existing tag)
 #
 # Bumps the version in plugin.json, the repo's self-ref marketplace.json, and
 # package.json (when present), stamps CHANGELOG.md, commits, tags v$VERSION,
 # pushes, then bumps ONLY this plugin's entry in the central marketplace.json
-# in this repo and pushes it - aborting if the stamp touched any other
+# in this repo and pushes it, publishes the GitHub Release - aborting if the stamp touched any other
 # plugin's entry (guard against the clobber that hit warden releases in 2026).
 #
 # Per-repo extension points, run when present and executable:
