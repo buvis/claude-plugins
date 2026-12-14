@@ -1,0 +1,8 @@
+{"kind":"handoff","site":"build","edge":"resume","at":1797236871,"phase":"build","prd":"00006-report-release-partial-state-v1.md"}
+{"id":"a68df2d1","kind":"tess","task":"1","queued_at":1797237159,"prompt_bytes":22284}
+{"id":"68c8cb2a","kind":"ivan","task":"1","queued_at":1797237387,"prompt_bytes":17861}
+{"id":"2a1f3f2d","kind":"pat","task":"1","queued_at":1797237504,"prompt_bytes":19024}
+{"id":"a68df2d1","ended_at":1797237626,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"68c8cb2a","ended_at":1797237626,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"2a1f3f2d","ended_at":1797237626,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"kind":"handoff","site":"build","edge":"leave","at":1797237626,"phase":"review","prd":"00006-report-release-partial-state-v1.md"}
