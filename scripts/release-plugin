@@ -8,8 +8,9 @@
 # Bumps the version in plugin.json, the repo's self-ref marketplace.json, and
 # package.json (when present), stamps CHANGELOG.md, commits, tags v$VERSION,
 # pushes, then bumps ONLY this plugin's entry in the central marketplace.json
-# in this repo and pushes it, publishes the GitHub Release - aborting if the stamp touched any other
-# plugin's entry (guard against the clobber that hit warden releases in 2026).
+# in this repo - aborting if the stamp touched any other plugin's entry (guard
+# against the clobber that hit warden releases in 2026) - pushes it, and
+# publishes the GitHub Release.
 #
 # Per-repo extension points, run when present and executable:
 #   dev/bin/release-checks   before the bump: tests, skill validation
