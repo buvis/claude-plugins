@@ -184,6 +184,15 @@ run_release() {
   return $?
 }
 
+# Like run_release, but passes through arbitrary release-plugin args (used
+# for the "publish <version>" subcommand instead of a bump keyword).
+run_release_args() {
+  local plugin_dir="$1" out_file="$2" err_file="$3"
+  shift 3
+  ( cd "$plugin_dir" && "../market/scripts/release-plugin" "$@" ) >"$out_file" 2>"$err_file"
+  return $?
+}
+
 # --- Case 1: plugin master push rejected, before any push succeeds ---
 case_dir="$ROOT/plugin-master-push-rejected"
 setup_fixture "$case_dir" yes
@@ -415,6 +424,112 @@ version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
 [ "$version" = "0.1.0" ] || fail "diverged" "plugin.json version still 0.1.0, got $version" "$err"
 tags=$(git --git-dir="$case_dir/plugin.git" tag)
 [ -z "$tags" ] || fail "diverged" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 13: gh unauthenticated blocks a bump release before any mutation ---
+case_dir="$ROOT/gh-unauthenticated"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+mkdir -p "$case_dir/gh-control"
+touch "$case_dir/gh-control/unauthenticated"
+
+out="$ROOT/case13.out"; err="$ROOT/case13.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "gh-unauthenticated" "Error: gh is not authenticated - run gh auth login" "$err"
+assert_exit_eq "gh-unauthenticated" "$status" 1
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "gh-unauthenticated" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "gh-unauthenticated" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 14: publish an already-released version whose CHANGELOG section
+# is the LAST one in the file ---
+case_dir="$ROOT/publish-last-section"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case14.out"; err="$ROOT/case14.err"
+run_release_args "$plugin" "$out" "$err" publish 0.1.0; status=$?
+
+assert_exit_eq "publish-last-section" "$status" 0
+assert_contains "publish-last-section" "release create v0.1.0 --verify-tag --title v0.1.0 --notes ### Added" "$case_dir/gh.log"
+assert_contains "publish-last-section" "- initial release" "$case_dir/gh.log"
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "publish-last-section" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "publish-last-section" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 15: publish with a leading "v" and a MIDDLE CHANGELOG section,
+# must not bleed into the section that follows it ---
+case_dir="$ROOT/publish-middle-section"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case15.out"; err="$ROOT/case15.err"
+run_release_args "$plugin" "$out" "$err" publish v0.1.10; status=$?
+
+assert_exit_eq "publish-middle-section" "$status" 0
+assert_contains "publish-middle-section" "release create v0.1.10 --verify-tag --title v0.1.10 --notes ### Added" "$case_dir/gh.log"
+assert_contains "publish-middle-section" "- added a thing" "$case_dir/gh.log"
+assert_not_contains "publish-middle-section" "- initial release" "$case_dir/gh.log"
+assert_not_contains "publish-middle-section" "vv0.1.10" "$case_dir/gh.log"
+
+# --- Case 16: publish a version whose GitHub Release already exists ---
+case_dir="$ROOT/publish-release-exists"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+mkdir -p "$case_dir/gh-control"
+touch "$case_dir/gh-control/release-exists"
+
+out="$ROOT/case16.out"; err="$ROOT/case16.err"
+run_release_args "$plugin" "$out" "$err" publish 0.1.0; status=$?
+
+assert_exit_eq "publish-release-exists" "$status" 0
+assert_contains "publish-release-exists" "[release] GitHub Release v0.1.0 exists already - nothing to publish" "$out"
+assert_not_contains "publish-release-exists" "release create" "$case_dir/gh.log"
+
+# --- Case 17: publish a version with no CHANGELOG section at all ---
+case_dir="$ROOT/publish-no-notes"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case17.out"; err="$ROOT/case17.err"
+run_release_args "$plugin" "$out" "$err" publish 9.9.9; status=$?
+
+assert_contains "publish-no-notes" "Error: CHANGELOG.md has no notes for v9.9.9" "$err"
+assert_exit_nonzero "publish-no-notes" "$status"
+assert_not_contains "publish-no-notes" "release create" "$case_dir/gh.log"
+
+# --- Case 18: publish a version that was never released, only mentioned
+# implicitly via [Unreleased] - it has no "## [0.1.1]" heading ---
+case_dir="$ROOT/publish-unreleased-only"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case18.out"; err="$ROOT/case18.err"
+run_release_args "$plugin" "$out" "$err" publish 0.1.1; status=$?
+
+assert_contains "publish-unreleased-only" "Error: CHANGELOG.md has no notes for v0.1.1" "$err"
+assert_exit_nonzero "publish-unreleased-only" "$status"
+assert_not_contains "publish-unreleased-only" "release create" "$case_dir/gh.log"
+
+# --- Case 19: publish subcommand with no version argument ---
+case_dir="$ROOT/publish-missing-version"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+
+out="$ROOT/case19.out"; err="$ROOT/case19.err"
+run_release_args "$plugin" "$out" "$err" publish; status=$?
+
+assert_contains "publish-missing-version" "publish <version>" "$err"
+assert_exit_eq "publish-missing-version" "$status" 1
 
 echo "All release-plugin partial-release report cases passed."
 exit 0
