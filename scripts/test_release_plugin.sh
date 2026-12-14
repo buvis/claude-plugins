@@ -119,7 +119,6 @@ case "\$1 \$2" in
 esac
 EOF
   chmod +x "$case_dir/bin/gh"
-  export PATH="$case_dir/bin:$PATH"
 
   cat > "$plugin/.claude-plugin/plugin.json" <<'EOF'
 {"name": "demo", "version": "0.1.0", "description": "demo plugin"}
@@ -180,7 +179,7 @@ EOF
 # Writes stdout/stderr to the given files and returns the exit status.
 run_release() {
   local plugin_dir="$1" out_file="$2" err_file="$3"
-  ( cd "$plugin_dir" && "../market/scripts/release-plugin" patch ) >"$out_file" 2>"$err_file"
+  run_release_args "$plugin_dir" "$out_file" "$err_file" patch
   return $?
 }
 
@@ -189,7 +188,7 @@ run_release() {
 run_release_args() {
   local plugin_dir="$1" out_file="$2" err_file="$3"
   shift 3
-  ( cd "$plugin_dir" && "../market/scripts/release-plugin" "$@" ) >"$out_file" 2>"$err_file"
+  ( PATH="$(dirname "$plugin_dir")/bin:$PATH"; cd "$plugin_dir" && "../market/scripts/release-plugin" "$@" ) >"$out_file" 2>"$err_file"
   return $?
 }
 
@@ -402,6 +401,7 @@ out="$ROOT/case10.out"; err="$ROOT/case10.err"
 run_release "$plugin" "$out" "$err"; status=$?
 
 assert_exit_eq "local-ahead" "$status" 0
+assert_contains "local-ahead" "Already up to date." "$out"
 
 # --- Case 11: local behind origin/master ---
 case_dir="$ROOT/local-behind"
