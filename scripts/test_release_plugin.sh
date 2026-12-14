@@ -330,6 +330,30 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_exit_eq "success-control" "$status" 0
 assert_contains "success-control" "released demo v0.1.1" "$out"
 assert_not_contains "success-control" "PARTIAL" "$err"
+create_calls=$(grep -c '^release create' "$case_dir/gh.log")
+[ "$create_calls" = "1" ] || fail "success-control" "exactly one release create call, got $create_calls" "$err"
+assert_contains "success-control" "release create v0.1.1 --verify-tag --title v0.1.1 --notes ### Fixed" "$case_dir/gh.log"
+assert_contains "success-control" "- fixed a thing" "$case_dir/gh.log"
+assert_not_contains "success-control" "- initial release" "$case_dir/gh.log"
+assert_not_contains "success-control" "- added a thing" "$case_dir/gh.log"
+
+# --- Case 7b: GitHub Release create fails after marketplace push ---
+case_dir="$ROOT/create-fails"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+touch "$case_dir/gh-control/create-fails"
+
+out="$ROOT/case7b.out"; err="$ROOT/case7b.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "create-fails" "$err" \
+  "[release] FAILED during: publishing GitHub Release v0.1.1" \
+  "[release] PARTIAL: step \"publishing GitHub Release v0.1.1\" failed after demo v0.1.1 was pushed, tagged and bumped in the central marketplace. The GitHub Release is not published." \
+  "[release] Finish by hand in $plugin: dev/bin/release publish 0.1.1"
+assert_exit_nonzero "create-fails" "$status"
+central_version=$(git --git-dir="$case_dir/market.git" show master:.claude-plugin/marketplace.json | jq -r '.plugins[] | select(.name == "demo").version')
+[ "$central_version" = "0.1.1" ] || fail "create-fails" "bare marketplace demo version 0.1.1, got $central_version" "$err"
 
 # --- Case 8: wrong branch ---
 case_dir="$ROOT/wrong-branch"
