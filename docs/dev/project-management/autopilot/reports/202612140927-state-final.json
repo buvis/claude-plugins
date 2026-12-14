@@ -1,0 +1,164 @@
+{
+  "phase": "done",
+  "next_phase": "",
+  "schema_version": 1,
+  "batch": {
+    "id": "202612140927",
+    "mode": "autopilot",
+    "completed_prds": [
+      {
+        "filename": "00006-report-release-partial-state-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 15,
+        "escalated_decisions": 0,
+        "tasks_completed": 2,
+        "tasks_total": 2,
+        "lane": "fast-track",
+        "lane_reason": "uncardable",
+        "lane_effective": "full",
+        "lane_escalated": null
+      },
+      {
+        "filename": "00007-guard-branch-and-publish-github-release-v1.md",
+        "cycles": 1,
+        "autonomous_decisions": 8,
+        "escalated_decisions": 0,
+        "tasks_completed": 7,
+        "tasks_total": 7,
+        "lane": "full",
+        "lane_reason": "design",
+        "lane_effective": "full",
+        "lane_escalated": null
+      }
+    ],
+    "plugin_versions": {
+      "aegis@buvis-plugins": "0.4.1",
+      "warden@buvis-plugins": "0.14.2"
+    },
+    "catchup_completed_at": "2026-12-14T08:56:36Z",
+    "catchup_head_sha": "b7300c1eea170cbf7a5cc40a71587ddb7f05cbd2",
+    "parks_consecutive": 0
+  },
+  "prd": "00007-guard-branch-and-publish-github-release-v1.md",
+  "catchup_mode": "run",
+  "doubt_reviewer": "codex",
+  "consensus_engine": "legacy",
+  "session_model": "sonnet",
+  "rework_cap": 2,
+  "lane": "full",
+  "lane_reason": "design",
+  "lane_effective": "full",
+  "tasks_total": 0,
+  "tasks_completed": 0,
+  "cycle": 1,
+  "applied_review_batches": [
+    "/Users/bob/git/src/github.com/buvis/claude-plugins/docs/dev/project-management/reviews/00006-report-release-partial-state-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-plugins/docs/dev/project-management/reviews/00006-report-release-partial-state-v1-review-1.md::tail-sweep",
+    "/Users/bob/git/src/github.com/buvis/claude-plugins/docs/dev/project-management/reviews/00007-guard-branch-and-publish-github-release-v1-review-1.md::decision-gate",
+    "/Users/bob/git/src/github.com/buvis/claude-plugins/docs/dev/project-management/reviews/00007-guard-branch-and-publish-github-release-v1-review-1.md::tail-sweep"
+  ],
+  "phases_completed": [
+    "review"
+  ],
+  "replan_count": 0,
+  "prd_budget_since": "2026-12-14T08:55:41Z",
+  "design_mode": "run",
+  "design_doc": "docs/dev/project-management/designs/00007-guard-branch-and-publish-github-release-v1-design.md",
+  "autonomous_decisions": [
+    {
+      "type": "design",
+      "label": "autonomous",
+      "cycle": 1,
+      "severity": "n/a",
+      "issue": "Design doc needed for PRD 00007 before planning",
+      "action": "Wrote design doc covering branch guard + gh preflight + publish_release() + marketplace-pushed stage + publish subcommand, all verbatim from the PRD transcription spec. 3-dispatch review (claude, codex, codex-verify) found 2 cardinal-sins/2 blockers; 3 fixed by adding rollback/ownership documentation to the design doc; 1 (gh release target divergence via GH_REPO/pushurl) downgraded to accepted risk after verifying no buvis repo or tooling sets GH_REPO and origin fetch/push URLs match. 4 non-blockers and 1 question recorded, not fixed.",
+      "reason": "PRD is a verbatim transcription spec already prototyped and tested; design doc records placement/contract reasoning and disposes reviewer findings with evidence rather than deviating from the pinned code."
+    },
+    {
+      "issue": "R4: branch guard fast-forwards after reading PLUGIN_NAME, claimed to fail after the plugin push (scripts/release-plugin:114)",
+      "severity": "high",
+      "cycle": 1,
+      "action": "discarded (verified reason), cycle 1",
+      "reason": "refuted by the script's order: a stale PLUGIN_NAME aborts at the self-ref marketplace stamp check (scripts/release-plugin:175-181) before the commit at :194, so nothing is committed, tagged or pushed; the PRD also fixes the guard's position after the clean-tree block"
+    },
+    {
+      "issue": "R5, R7, R8, R9, R10, R11, R12, R14, R15, R16: ten single-voice [1/3] medium/low findings of cycle 1",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "discarded (single-voice), cycle 1",
+      "reason": "Phase 5 single-voice rule: a medium or low raised by one reviewer of three is discarded and ledgered, so a re-raise is auto-dismissed next cycle"
+    },
+    {
+      "issue": "R1, R2, R3, R6: four multi-voice medium/low findings of the converging cycle 1",
+      "severity": "medium",
+      "cycle": 1,
+      "action": "swept via the tail sweep, cycle 1",
+      "reason": "cycle 1 converged on the severity bar (no unresolved critical or high); medium/low tail is swept by normal work tasks before finalize"
+    },
+    {
+      "cycle": 1,
+      "issue": "local-ahead case asserts only exit 0, so it also passes against the pre-change script (no guard, nothing to reject). It cannot fail if the guard breaks the \"ahead passes\" rule in a way that still exits 0. Add `assert_contains \"local-ahead\" \"Already up to date.\" \"$out\"` (git's pull output is the PRD's stated signal) so the case binds to the guard",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "`run_release_args` duplicates `run_release` apart from the hard-coded `patch`. `run_release` could call `run_release_args \"$@\"` with `patch` inserted, or share one subshell line. Behavior-preserving simplification",
+      "severity": "medium",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "`setup_fixture` runs `export PATH=\"$case_dir/bin:$PATH\"`, so PATH grows by one entry per case and leaks fake-gh dirs from earlier cases. Output is correct (newest case first), but a `PATH` set inside `run_release` and `run_release_args` would be tighter. Optional",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    },
+    {
+      "cycle": 1,
+      "issue": "Header comment sentence now reads \"pushes it, publishes the GitHub Release - aborting if the stamp touched any other plugin's entry\", so the \"aborting\" clause appears to attach to publishing, and line 11 runs long. This matches the PRD's verbatim edit. Optionally reflow when the spec allows",
+      "severity": "low",
+      "action": "auto-fixed",
+      "reason": "fixed by review-close"
+    }
+  ],
+  "tasks": [],
+  "work_start_sha": "b7300c1eea170cbf7a5cc40a71587ddb7f05cbd2",
+  "repo_root": "/Users/bob/git/src/github.com/buvis/claude-plugins",
+  "contract_card": "step: PRD 00007 finalize handoff after convergence (cycle 1); tail sweep tasks 6 and 7 completed\ninvariants: phase/next_phase == done; phases_completed includes \"review\"; next session runs Phase 9 (phase-done.md) - skip Phases 4-6 via loop-level skip\nnext: Phase 9 finalize - move PRD wip -> done (verified move), append to batch, render report/audit",
+  "review_lenses": {
+    "consensus": "done",
+    "blind": "done",
+    "doubt": "done",
+    "ui": "failed",
+    "fable": "lost"
+  },
+  "doubts_rubric_verdicts": [
+    {
+      "rule_id": "D1",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D2",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D3",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D4",
+      "verdict": "pass"
+    },
+    {
+      "rule_id": "D5",
+      "verdict": "pass"
+    }
+  ],
+  "rework_task_ids": [
+    "6",
+    "7"
+  ]
+}

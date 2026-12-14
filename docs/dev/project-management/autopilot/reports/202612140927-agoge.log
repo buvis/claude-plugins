@@ -1,0 +1,27 @@
+The report and plan are committed locally, and I'm writing your summary now.
+
+Decision needed. Product QA run of `buvis/claude-plugins` (`master`) is complete, and its 21 findings wait for your accept, defer or reject.
+
+**Result:** 6 HIGH, 5 MEDIUM, 10 LOW. The most urgent ones:
+- A release prints "marketplace bumped" when nothing reached GitHub, if this checkout is on a feature branch.
+- A release also pushes any unpushed commits here. There are now 29.
+- After a partial failure, most "Finish by hand" steps never publish the GitHub Release.
+- A rejected plugin push gives no recovery steps.
+- loupe still uses its own release script, without the shared guards.
+- npm has warden 0.13.0, but the marketplace ships 0.14.2.
+
+**Verification:** 6 findings are verified, 13 were reproduced with a fake `gh` and local remotes, and 2 are unverified. The repo was unchanged while the testers ran. No tests were added and no PRDs were created.
+
+**Report:** `docs/dev/project-management/audit-results/agoge-2026-12-14.md`. I committed it locally and did not push.
+
+**Call to action**
+
+`Required:` you
+1. Run `/run-agoge --resume docs/dev/project-management/audit-results/agoge-2026-12-14.md`.
+2. Do this before the next plugin release, because that release pushes the 29 commits.
+
+`Follow-up:`
+- Check how the testers handled hook and warden blocks. Some used other command forms in scratch folders; see "Run notes" in the report.
+- `claude-loupe` has an older uncommitted change in `hooks/tests/test_rulepack.py`. Keep or discard it there.
+- A manual `publish <version>` run was not checked. Check it when you publish the past tags.
+- Plan step 3, "publish the GitHub Releases of the past tags", is current and open. The new step for these findings follows it.
