@@ -48,3 +48,6 @@
 {"id":"b139187a","kind":"pat","task":"7","queued_at":1797241903,"prompt_bytes":5181}
 {"id":"b139187a","ended_at":1797241990,"elapsed_s":null,"outcome":"ok","detail":"closed-by: artifact"}
 {"kind":"handoff","site":"review","edge":"leave","at":1797241990,"phase":"done","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
+{"kind":"handoff","site":"build","edge":"resume","at":1797242002,"phase":"build","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
+{"kind":"handoff","site":"done","edge":"resume","at":1797242012,"phase":"done","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
+{"kind":"handoff","site":"done","edge":"leave","at":1797242088,"phase":"done","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
