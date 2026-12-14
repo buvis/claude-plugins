@@ -62,17 +62,49 @@ step() {
   echo "[release] $CURRENT_STEP"
 }
 
+# Create the GitHub Release for one version from its CHANGELOG.md section.
+# Never creates a tag (--verify-tag). Leaves an existing Release as it is.
+publish_release() {
+  local version="${1#v}" notes
+  if (cd "$REPO_ROOT" && gh release view "v$version" >/dev/null 2>&1); then
+    echo "[release] GitHub Release v$version exists already - nothing to publish"
+    return 0
+  fi
+  notes=$(awk -v ver="$version" '
+    index($0, "## [" ver "]") == 1 { found = 1; next }
+    found && /^## \[/ { exit }
+    found && (body || NF) { body = 1; print }
+  ' "$CHANGELOG") || return 1
+  if [ -z "${notes//[[:space:]]/}" ]; then
+    echo "Error: CHANGELOG.md has no notes for v$version" >&2
+    return 1
+  fi
+  (cd "$REPO_ROOT" && gh release create "v$version" --verify-tag --title "v$version" --notes "$notes") || return 1
+}
+
+if [ "$BUMP" = "publish" ]; then
+  [ $# -eq 2 ] || { echo "Usage: $0 publish <version>" >&2; exit 1; }
+  step "checking required tools (gh)"
+  command -v gh >/dev/null || { echo "Error: gh not in PATH" >&2; exit 1; }
+  step "publishing GitHub Release v${2#v}"
+  publish_release "$2"
+  exit 0
+fi
+
 case "$BUMP" in
   patch|minor|major) ;;
-  *) echo "Usage: $0 [patch|minor|major]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [patch|minor|major] | publish <version>" >&2; exit 1 ;;
 esac
 
 # --- Preflight ---
 
-step "checking required tools (jq, git)"
-for cmd in jq git; do
+step "checking required tools (jq, git, gh)"
+for cmd in jq git gh; do
   command -v "$cmd" >/dev/null || { echo "Error: $cmd not in PATH" >&2; exit 1; }
 done
+
+step "checking gh is authenticated"
+gh auth status >/dev/null 2>&1 || { echo "Error: gh is not authenticated - run gh auth login" >&2; exit 1; }
 
 step "reading plugin name from .claude-plugin/plugin.json"
 [ -f "$PLUGIN_JSON" ] || { echo "Error: $PLUGIN_JSON not found - run via the repo's dev/bin/release shim" >&2; exit 1; }
