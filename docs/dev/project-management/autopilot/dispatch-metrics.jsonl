@@ -17,3 +17,25 @@
 {"id":"9fc7d0c3","kind":"pat","task":"2","queued_at":1797238400,"prompt_bytes":7174}
 {"id":"9fc7d0c3","ended_at":1797238531,"elapsed_s":null,"outcome":"ok","detail":"closed-by: artifact"}
 {"kind":"handoff","site":"done","edge":"leave","at":1797238531,"phase":"build","prd":"00006-report-release-partial-state-v1.md"}
+{"kind":"handoff","site":"build","edge":"resume","at":1797238541,"phase":"build","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
+{"id":"6a5e001d","kind":"ivan","task":"1","queued_at":1797239388,"prompt_bytes":4694}
+{"id":"c027f9dc","kind":"ivan","task":"1","queued_at":1797239408,"prompt_bytes":6698}
+{"id":"56360461","kind":"tess","task":"2","queued_at":1797239587,"prompt_bytes":29604}
+{"id":"f5f44272","kind":"ivan","task":"2","queued_at":1797239720,"prompt_bytes":18992}
+{"id":"0c02dea8","kind":"pat","task":"2","queued_at":1797239933,"prompt_bytes":9815}
+{"id":"697f930c","kind":"tess","task":"3","queued_at":1797240047,"prompt_bytes":35176}
+{"id":"91fd453f","kind":"ivan","task":"3","queued_at":1797240375,"prompt_bytes":24553}
+{"id":"2d854121","kind":"tess","task":"4","queued_at":1797240765,"prompt_bytes":37411}
+{"id":"3f497d1f","kind":"ivan","task":"4","queued_at":1797240835,"prompt_bytes":26593}
+{"id":"30d27dae","kind":"ivan","task":"5","queued_at":1797240945,"prompt_bytes":5944}
+{"id":"0c02dea8","ended_at":1797241125,"elapsed_s":null,"outcome":"ok","detail":"closed-by: artifact"}
+{"id":"6a5e001d","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"c027f9dc","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"56360461","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"f5f44272","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"697f930c","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"91fd453f","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"2d854121","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"3f497d1f","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"id":"30d27dae","ended_at":1797241125,"elapsed_s":null,"outcome":"lost","detail":"open at build/leave handoff"}
+{"kind":"handoff","site":"build","edge":"leave","at":1797241125,"phase":"review","prd":"00007-guard-branch-and-publish-github-release-v1.md"}
