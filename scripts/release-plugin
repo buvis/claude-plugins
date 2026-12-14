@@ -44,6 +44,10 @@ report_partial() {
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace bump is committed but not pushed." >&2
       echo "[release] Finish by hand in $MARKETPLACE_ROOT: push the committed marketplace bump with git push origin master." >&2
       ;;
+    marketplace-pushed)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed, tagged and bumped in the central marketplace. The GitHub Release is not published." >&2
+      echo "[release] Finish by hand in $REPO_ROOT: dev/bin/release publish $VERSION" >&2
+      ;;
   esac
 }
 on_error() {
@@ -229,6 +233,10 @@ RELEASE_STAGE="marketplace-committed"
 
 step "pushing marketplace"
 git -C "$MARKETPLACE_ROOT" push origin master
+RELEASE_STAGE="marketplace-pushed"
+
+step "publishing GitHub Release v$VERSION"
+publish_release "$VERSION"
 
 CURRENT_STEP=""
 echo ""
