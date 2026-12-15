@@ -3,16 +3,19 @@
 // a release once stamped one plugin's version onto every entry in the list.
 //
 // Run locally:  node scripts/validate-versions.mjs
+// Test:         node --test scripts/validate-versions.test.mjs
 // In CI:        .github/workflows/validate-versions.yml
 //
 // Zero dependencies: needs Node 18+ for global fetch.
 
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const marketplacePath = join(root, '.claude-plugin', 'marketplace.json');
+// The check fetches what the manifest names, so it accepts buvis repos only.
+// A green result then means "same version as the buvis repo".
+const SOURCE_URL = /^https:\/\/github\.com\/buvis\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 // "https://github.com/buvis/claude-warden.git" + branch ->
 // "https://raw.githubusercontent.com/buvis/claude-warden/<branch>/.claude-plugin/plugin.json"
@@ -21,40 +24,66 @@ function rawPluginUrl(repoUrl, branch) {
   return `${base}/${branch}/.claude-plugin/plugin.json`;
 }
 
-async function upstreamVersion(repoUrl) {
+async function upstreamManifest(repoUrl, fetchFn) {
   for (const branch of ['master', 'main']) {
-    const res = await fetch(rawPluginUrl(repoUrl, branch));
+    const url = rawPluginUrl(repoUrl, branch);
+    const res = await fetchFn(url);
     if (res.ok) {
-      const manifest = JSON.parse(await res.text());
-      return manifest.version;
+      try {
+        return JSON.parse(await res.text());
+      } catch {
+        // Not the parser message: it quotes the response body.
+        throw new Error(`invalid JSON at ${url}`);
+      }
     }
     if (res.status !== 404) {
-      throw new Error(`HTTP ${res.status} fetching ${rawPluginUrl(repoUrl, branch)}`);
+      throw new Error(`HTTP ${res.status} fetching ${url}`);
     }
   }
   throw new Error(`plugin.json not found on master or main for ${repoUrl}`);
 }
 
-const marketplace = JSON.parse(await readFile(marketplacePath, 'utf-8'));
-const mismatches = [];
-
-for (const plugin of marketplace.plugins) {
-  const repoUrl = plugin.source?.url;
-  if (!repoUrl) {
-    mismatches.push(`${plugin.name}: no source.url to verify against`);
-    continue;
+async function entryProblem(plugin, fetchFn) {
+  if (typeof plugin.version !== 'string' || plugin.version === '') return 'no version in the marketplace entry';
+  if (!SOURCE_URL.test(plugin.source?.url ?? '')) return 'source.url must be https://github.com/buvis/<repo>.git';
+  if (plugin.source.ref !== undefined) return 'source.ref is set, but this check reads only master or main';
+  let upstream;
+  try {
+    upstream = await upstreamManifest(plugin.source.url, fetchFn);
+  } catch (err) {
+    return err.message;
   }
-  const upstream = await upstreamVersion(repoUrl);
-  const status = upstream === plugin.version ? 'ok' : 'DRIFT';
-  console.log(`${status.padEnd(5)} ${plugin.name.padEnd(16)} marketplace=${plugin.version} upstream=${upstream}`);
-  if (upstream !== plugin.version) {
-    mismatches.push(`${plugin.name}: marketplace ${plugin.version} != upstream ${upstream}`);
-  }
+  if (upstream?.name !== plugin.name) return `upstream plugin.json is named ${JSON.stringify(upstream?.name)}`;
+  const status = upstream.version === plugin.version ? 'ok' : 'DRIFT';
+  console.log(`${status.padEnd(5)} ${plugin.name.padEnd(16)} marketplace=${plugin.version} upstream=${upstream.version}`);
+  if (upstream.version !== plugin.version) return `marketplace ${plugin.version} != upstream ${upstream.version}`;
+  return null;
 }
 
-if (mismatches.length > 0) {
-  console.error(`\nVersion drift detected:\n  ${mismatches.join('\n  ')}`);
-  process.exit(1);
+// Returns one line for each problem. An empty list means the marketplace is valid.
+export async function findProblems(marketplace, fetchFn = fetch) {
+  const plugins = marketplace?.plugins;
+  if (!Array.isArray(plugins) || plugins.length === 0) return ['marketplace.json lists no plugins'];
+  const problems = [];
+  for (const plugin of plugins) {
+    if (typeof plugin?.name !== 'string' || plugin.name === '') {
+      problems.push('an entry has no name');
+      continue;
+    }
+    const problem = await entryProblem(plugin, fetchFn);
+    if (problem) problems.push(`${plugin.name}: ${problem}`);
+  }
+  return problems;
 }
 
-console.log('\nAll marketplace versions match upstream plugin.json.');
+// Run the check only as a script, not when the test imports this file.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const marketplace = JSON.parse(await readFile(join(root, '.claude-plugin', 'marketplace.json'), 'utf-8'));
+  const problems = await findProblems(marketplace);
+  if (problems.length > 0) {
+    console.error(`\nMarketplace check failed:\n  ${problems.join('\n  ')}`);
+    process.exit(1);
+  }
+  console.log('\nAll marketplace versions match upstream plugin.json.');
+}

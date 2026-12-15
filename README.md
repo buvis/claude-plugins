@@ -10,5 +10,6 @@ any other plugin's entry. Plugin development expects this repo cloned at
 `../claude-plugins`, beside the plugin repos. A release stops before any
 change unless that clone is on `master` and equal to `origin/master`.
 
-`scripts/validate-versions.mjs` (run by CI) checks every marketplace version
-against each plugin's upstream `plugin.json`.
+`scripts/validate-versions.mjs` (run by CI) checks the name and the version of
+every marketplace entry against the plugin's upstream `plugin.json`. It accepts
+only sources under `https://github.com/buvis/`.
