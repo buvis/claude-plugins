@@ -2,6 +2,17 @@
 
 Claude Code plugin marketplace for buvis org.
 
+To install a plugin, run these two commands in Claude Code:
+
+```text
+/plugin marketplace add buvis/claude-plugins
+/plugin install <name>@buvis-plugins
+```
+
+`<name>` is a plugin name from
+[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json), for
+example `warden`.
+
 Also home of the shared release tooling: each plugin repo's `dev/bin/release`
 is a thin shim around [`scripts/release-plugin`](scripts/release-plugin) here,
 which bumps the plugin, tags it, publishes its GitHub Release, and updates its entry in
