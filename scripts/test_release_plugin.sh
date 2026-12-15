@@ -207,9 +207,21 @@ chmod +x "$case_dir/plugin.git/hooks/pre-receive"
 out="$ROOT/case1.out"; err="$ROOT/case1.err"
 run_release "$plugin" "$out" "$err"; status=$?
 
-assert_contains "plugin-master-push-rejected" "[release] FAILED during: pushing master + tag" "$err"
-assert_not_contains "plugin-master-push-rejected" "PARTIAL" "$err"
+assert_lines_in_order "plugin-master-push-rejected" "$err" \
+  "[release] FAILED during: pushing master + tag" \
+  "[release] PARTIAL: step \"pushing master + tag\" failed after the release commit and tag v0.1.1 were created. They exist only in $plugin and nothing is pushed." \
+  "[release] Finish by hand: in $plugin push origin master, then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1" \
+  "[release] Or undo in $plugin: git tag -d v0.1.1, then git reset --hard HEAD~1 (only while \"chore: release v0.1.1\" is the last commit). Do not run the release again before you do one of the two."
 assert_exit_nonzero "plugin-master-push-rejected" "$status"
+
+# The printed undo leaves a repo that releases again. Without it the rerun
+# stopped at "[Unreleased] section empty".
+rm "$case_dir/plugin.git/hooks/pre-receive"
+git -C "$plugin" tag -d v0.1.1 >/dev/null
+git -C "$plugin" reset -q --hard HEAD~1
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "plugin-master-push-rejected (rerun after undo)" "$status" 0
+assert_contains "plugin-master-push-rejected (rerun after undo)" "released demo v0.1.1" "$out"
 
 # --- Case 2: tag push rejected, after master push already succeeded ---
 case_dir="$ROOT/tag-push-rejected"
@@ -234,10 +246,10 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "tag-push-rejected" "$err" \
   "[release] FAILED during: pushing master + tag" \
   "[release] PARTIAL: step \"pushing master + tag\" failed after demo master was pushed. Tag v0.1.1 is not pushed and the central marketplace is not bumped." \
-  "[release] Finish by hand: in $plugin push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+  "[release] Finish by hand: in $plugin push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_nonzero "tag-push-rejected" "$status"
 
-# --- Case 3: no central marketplace entry was stamped ---
+# --- Case 3: no central marketplace entry - refused before any change ---
 case_dir="$ROOT/no-central-entry"
 setup_fixture "$case_dir" no
 plugin="$case_dir/plugin"
@@ -246,11 +258,37 @@ market="$case_dir/market"
 out="$ROOT/case3.out"; err="$ROOT/case3.err"
 run_release "$plugin" "$out" "$err"; status=$?
 
-assert_lines_in_order "no-central-entry" "$err" \
+assert_contains "no-central-entry" "Error: no entry named demo in $market/.claude-plugin/marketplace.json - add the entry before the first release" "$err"
+assert_not_contains "no-central-entry" "PARTIAL" "$err"
+assert_exit_eq "no-central-entry" "$status" 1
+version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+[ "$version" = "0.1.0" ] || fail "no-central-entry" "plugin.json version still 0.1.0, got $version" "$err"
+tags=$(git --git-dir="$case_dir/plugin.git" tag)
+[ -z "$tags" ] || fail "no-central-entry" "no tags in plugin.git, found: $tags" "$err"
+
+# --- Case 3b: the central entry disappears after the preflight, the late
+# check still reports the partial state ---
+case_dir="$ROOT/central-entry-removed-mid-release"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+cat > "$plugin/dev/bin/release-build" <<EOF
+#!/usr/bin/env bash
+jq 'del(.plugins[] | select(.name=="demo"))' "$market/.claude-plugin/marketplace.json" > "$market/.claude-plugin/marketplace.json.tmp"
+mv "$market/.claude-plugin/marketplace.json.tmp" "$market/.claude-plugin/marketplace.json"
+EOF
+chmod 755 "$plugin/dev/bin/release-build"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "add release-build"
+
+out="$ROOT/case3b.out"; err="$ROOT/case3b.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "central-entry-removed-mid-release" "$err" \
   "Error: no central marketplace entry named demo was stamped to v0.1.1" \
   "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
-assert_exit_eq "no-central-entry" "$status" 1
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+assert_exit_eq "central-entry-removed-mid-release" "$status" 1
 
 # --- Case 4: the stamp operation changed another plugin's entry too ---
 case_dir="$ROOT/other-entry-changed"
@@ -272,7 +310,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "other-entry-changed" "$err" \
   "Error: central stamp changed other plugins' entries - reverting, not pushing" \
   "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_eq "other-entry-changed" "$status" 1
 
 # --- Case 5: marketplace commit rejected ---
@@ -292,7 +330,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "marketplace-commit-rejected" "$err" \
   "[release] FAILED during: committing central marketplace bump for demo" \
   "[release] PARTIAL: step \"committing central marketplace bump for demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master."
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_nonzero "marketplace-commit-rejected" "$status"
 
 # --- Case 6: marketplace push rejected ---
@@ -313,9 +351,40 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "marketplace-push-rejected" "$err" \
   "[release] FAILED during: pushing marketplace" \
   "[release] PARTIAL: step \"pushing marketplace\" failed after demo v0.1.1 was pushed and tagged. The central marketplace bump is committed but not pushed." \
-  "[release] Finish by hand in $market: push the committed marketplace bump with git push origin master."
+  "[release] Finish by hand in $market: git pull --rebase origin master (needed when origin moved), then git push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_not_contains "marketplace-push-rejected" "set the" "$err"
 assert_exit_nonzero "marketplace-push-rejected" "$status"
+
+# --- Case 6b: marketplace origin moves during the release; the printed
+# commands finish the bump ---
+case_dir="$ROOT/marketplace-origin-moved"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/market.git" "$scratch"
+cat > "$plugin/dev/bin/release-build" <<EOF
+#!/usr/bin/env bash
+echo "moved" > "$scratch/moved.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q -m "origin moved"
+git -C "$scratch" push -q origin master
+EOF
+chmod 755 "$plugin/dev/bin/release-build"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "add release-build"
+
+out="$ROOT/case6b.out"; err="$ROOT/case6b.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_lines_in_order "marketplace-origin-moved" "$err" \
+  "[release] FAILED during: pushing marketplace" \
+  "[release] Finish by hand in $market: git pull --rebase origin master (needed when origin moved), then git push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+assert_exit_nonzero "marketplace-origin-moved" "$status"
+git -C "$market" pull -q --rebase origin master 2>>"$err" || fail "marketplace-origin-moved" "git pull --rebase origin master succeeds" "$err"
+git -C "$market" push -q origin master 2>>"$err" || fail "marketplace-origin-moved" "git push origin master succeeds" "$err"
+central_version=$(git --git-dir="$case_dir/market.git" show master:.claude-plugin/marketplace.json | jq -r '.plugins[] | select(.name == "demo").version')
+[ "$central_version" = "0.1.1" ] || fail "marketplace-origin-moved" "bare marketplace demo version 0.1.1, got $central_version" "$err"
 
 # --- Case 7: success control (no failure injected) ---
 case_dir="$ROOT/success-control"
@@ -554,6 +623,122 @@ run_release_args "$plugin" "$out" "$err" publish; status=$?
 
 assert_contains "publish-missing-version" "publish <version>" "$err"
 assert_exit_eq "publish-missing-version" "$status" 1
+
+# Asserts that a refused release changed nothing: plugin.json version, tags
+# in plugin.git, and the master of market.git ("$2" = its sha before the run).
+assert_nothing_released() {
+  local case_name="$1" market_sha="$2" version tags market_now
+  version=$(jq -r .version "$plugin/.claude-plugin/plugin.json")
+  [ "$version" = "0.1.0" ] || fail "$case_name" "plugin.json version still 0.1.0, got $version" "$err"
+  tags=$(git --git-dir="$case_dir/plugin.git" tag)
+  [ -z "$tags" ] || fail "$case_name" "no tags in plugin.git, found: $tags" "$err"
+  market_now=$(git --git-dir="$case_dir/market.git" rev-parse master)
+  [ "$market_now" = "$market_sha" ] || fail "$case_name" "market.git master still $market_sha, got $market_now" "$err"
+}
+
+# --- Case 20: marketplace clone on a feature branch - the bump would stay
+# local while the script reports success ---
+case_dir="$ROOT/marketplace-on-feature-branch"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$market" checkout -q -b feature/x
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case20.out"; err="$ROOT/case20.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "marketplace-on-feature-branch" "Error: marketplace repo is on branch 'feature/x' - release only with it on master" "$err"
+assert_exit_eq "marketplace-on-feature-branch" "$status" 1
+assert_nothing_released "marketplace-on-feature-branch" "$market_sha"
+
+# --- Case 21: marketplace clone has an unpushed commit - the release would
+# publish it ---
+case_dir="$ROOT/marketplace-ahead"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+echo "wip" > "$market/unreviewed.txt"
+git -C "$market" add -A
+git -C "$market" commit -q -m "wip: not meant to be public"
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case21.out"; err="$ROOT/case21.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "marketplace-ahead" "Error: marketplace repo master is 1 ahead of and 0 behind origin/master - push or pull it before the release" "$err"
+assert_exit_eq "marketplace-ahead" "$status" 1
+assert_nothing_released "marketplace-ahead" "$market_sha"
+
+# --- Case 22: marketplace clone is behind origin - found only by the fetch ---
+case_dir="$ROOT/marketplace-behind"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/market.git" "$scratch"
+echo "remote-ahead" > "$scratch/remote.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q -m "remote ahead commit"
+git -C "$scratch" push -q origin master
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case22.out"; err="$ROOT/case22.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "marketplace-behind" "Error: marketplace repo master is 0 ahead of and 1 behind origin/master - push or pull it before the release" "$err"
+assert_exit_eq "marketplace-behind" "$status" 1
+assert_nothing_released "marketplace-behind" "$market_sha"
+
+# Asserts that a refused release left the plugin repo as it was: HEAD at
+# "$2", no local tag, clean tree.
+assert_plugin_untouched() {
+  local case_name="$1" head_sha="$2" head_now tags dirty
+  head_now=$(git -C "$plugin" rev-parse HEAD)
+  [ "$head_now" = "$head_sha" ] || fail "$case_name" "plugin HEAD still $head_sha, got $head_now" "$err"
+  tags=$(git -C "$plugin" tag)
+  [ -z "$tags" ] || fail "$case_name" "no tags in the plugin repo, found: $tags" "$err"
+  dirty=$(git -C "$plugin" status --porcelain)
+  [ -z "$dirty" ] || fail "$case_name" "clean plugin tree, found: $dirty" "$err"
+}
+
+# --- Case 23: plugin.json has no version - no "release vnull..1" commit ---
+case_dir="$ROOT/version-missing"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+cat > "$plugin/.claude-plugin/plugin.json" <<'EOF'
+{"name": "demo", "description": "demo plugin"}
+EOF
+git -C "$plugin" commit -q -am "drop version"
+head_sha=$(git -C "$plugin" rev-parse HEAD)
+
+out="$ROOT/case23.out"; err="$ROOT/case23.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "version-missing" "Error: .version in $plugin/.claude-plugin/plugin.json is 'null' - expected N.N.N with digits only" "$err"
+assert_exit_eq "version-missing" "$status" 1
+assert_plugin_untouched "version-missing" "$head_sha"
+
+# --- Case 24: a version field that holds a command - shell arithmetic must
+# never see it ---
+case_dir="$ROOT/version-holds-command"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+cat > "$plugin/.claude-plugin/plugin.json" <<'EOF'
+{"name": "demo", "version": "0.1.BASH_VERSINFO[$(touch PWNED)0]", "description": "demo plugin"}
+EOF
+git -C "$plugin" commit -q -am "craft version"
+head_sha=$(git -C "$plugin" rev-parse HEAD)
+
+out="$ROOT/case24.out"; err="$ROOT/case24.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "version-holds-command" "expected N.N.N with digits only" "$err"
+assert_exit_eq "version-holds-command" "$status" 1
+[ ! -e "$plugin/PWNED" ] || fail "version-holds-command" "no file PWNED in the plugin repo" "$err"
+assert_plugin_untouched "version-holds-command" "$head_sha"
 
 echo "All release-plugin partial-release report cases passed."
 exit 0

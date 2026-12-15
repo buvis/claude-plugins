@@ -34,17 +34,22 @@ CURRENT_STEP=""
 RELEASE_STAGE=""
 report_partial() {
   case "$RELEASE_STAGE" in
+    tagged)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created. They exist only in $REPO_ROOT and nothing is pushed." >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin master, then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
+      echo "[release] Or undo in $REPO_ROOT: git tag -d v$VERSION, then git reset --hard HEAD~1 (only while \"chore: release v$VERSION\" is the last commit). Do not run the release again before you do one of the two." >&2
+      ;;
     master-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
-      echo "[release] Finish by hand: in $REPO_ROOT push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master." >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
       ;;
     plugin-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace is not bumped." >&2
-      echo "[release] Finish by hand in $MARKETPLACE_ROOT: set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master." >&2
+      echo "[release] Finish by hand in $MARKETPLACE_ROOT: set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
       ;;
     marketplace-committed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace bump is committed but not pushed." >&2
-      echo "[release] Finish by hand in $MARKETPLACE_ROOT: push the committed marketplace bump with git push origin master." >&2
+      echo "[release] Finish by hand in $MARKETPLACE_ROOT: git pull --rebase origin master (needed when origin moved), then git push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
       ;;
     marketplace-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed, tagged and bumped in the central marketplace. The GitHub Release is not published." >&2
@@ -120,6 +125,23 @@ PLUGIN_NAME=$(jq -r '.name // empty' "$PLUGIN_JSON")
 step "checking marketplace repo at $MARKETPLACE_ROOT"
 [ -f "$MARKETPLACE" ] || { echo "Error: $MARKETPLACE not found" >&2; exit 1; }
 [ -z "$(git -C "$MARKETPLACE_ROOT" status --porcelain)" ] || { echo "Error: marketplace repo has uncommitted changes" >&2; exit 1; }
+jq -e --arg name "$PLUGIN_NAME" 'any(.plugins[]; .name == $name)' "$MARKETPLACE" >/dev/null \
+  || { echo "Error: no entry named $PLUGIN_NAME in $MARKETPLACE - add the entry before the first release" >&2; exit 1; }
+
+# The release pushes the marketplace master. On another branch the bump would
+# stay local, and unpushed commits would go public with it.
+step "checking marketplace repo is on master and equal to origin/master"
+MARKET_BRANCH=$(git -C "$MARKETPLACE_ROOT" branch --show-current)
+if [ "$MARKET_BRANCH" != "master" ]; then
+  echo "Error: marketplace repo is on branch '${MARKET_BRANCH:-(detached HEAD)}' - release only with it on master" >&2
+  exit 1
+fi
+git -C "$MARKETPLACE_ROOT" fetch -q origin master
+read -r MARKET_AHEAD MARKET_BEHIND <<< "$(git -C "$MARKETPLACE_ROOT" rev-list --left-right --count HEAD...origin/master)"
+if [ "$MARKET_AHEAD" != "0" ] || [ "$MARKET_BEHIND" != "0" ]; then
+  echo "Error: marketplace repo master is $MARKET_AHEAD ahead of and $MARKET_BEHIND behind origin/master - push or pull it before the release" >&2
+  exit 1
+fi
 
 step "checking working tree is clean"
 if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
@@ -150,6 +172,9 @@ fi
 
 step "computing new version ($BUMP)"
 CURRENT=$(jq -r .version "$PLUGIN_JSON")
+# The fields go into shell arithmetic, which runs commands hidden in a value.
+[[ "$CURRENT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  || { echo "Error: .version in $PLUGIN_JSON is '$CURRENT' - expected N.N.N with digits only" >&2; exit 1; }
 IFS=. read -r MAJ MIN PAT <<< "$CURRENT"
 case "$BUMP" in
   patch) PAT=$((PAT + 1)) ;;
@@ -198,6 +223,7 @@ git -C "$REPO_ROOT" commit -m "chore: release v$VERSION"
 
 step "tagging v$VERSION"
 git -C "$REPO_ROOT" tag -a "v$VERSION" -m "v$VERSION"
+RELEASE_STAGE="tagged"
 
 step "pushing master + tag"
 git -C "$REPO_ROOT" push origin master
