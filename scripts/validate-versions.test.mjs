@@ -87,6 +87,23 @@ test('rejects a source outside the buvis organization and does not fetch it', as
   }
 });
 
+test('rejects a source of another type and does not fetch it', async () => {
+  // Such an entry installs from its own fields, not from the url that the check reads.
+  const url = 'https://github.com/buvis/claude-demo.git';
+  const sources = [
+    { source: 'github', repo: 'someone-else/claude-demo', url },
+    { source: 'npm', package: 'claude-demo', url },
+    { url },
+    undefined,
+  ];
+  for (const source of sources) {
+    const calls = [];
+    const problems = await check(entry({ source }), { name: 'demo', version: '1.2.3' }, calls);
+    assert.deepEqual(problems, ['demo: source.source must be "url"'], JSON.stringify(source));
+    assert.deepEqual(calls, [], JSON.stringify(source));
+  }
+});
+
 test('never repeats a response body in a problem line', async () => {
   const problems = await check(entry(), 'INTERNAL-MARKER-7f3 admin page');
   assert.deepEqual(problems, [
@@ -94,7 +111,9 @@ test('never repeats a response body in a problem line', async () => {
   ]);
 });
 
-test('never repeats an upstream field that is not a plain value', async () => {
+test('never repeats an upstream field that is not a plain value', async (t) => {
+  // The status line goes to the log, not to the problem list: watch the two.
+  const log = t.mock.method(console, 'log', () => {});
   const forged = '9.9.9\nok    demo             marketplace=1.2.3 upstream=1.2.3';
   assert.deepEqual(await check(entry(), { name: 'demo', version: forged }), [
     'demo: marketplace 1.2.3 != upstream (not a plain value)',
@@ -102,6 +121,10 @@ test('never repeats an upstream field that is not a plain value', async () => {
   assert.deepEqual(await check(entry(), { name: { marker: 'INTERNAL-MARKER-7f3' }, version: '1.2.3' }), [
     'demo: upstream plugin.json is named (not a plain value)',
   ]);
+  assert.deepEqual(
+    log.mock.calls.map((call) => call.arguments),
+    [[`DRIFT ${'demo'.padEnd(16)} marketplace=1.2.3 upstream=(not a plain value)`]],
+  );
 });
 
 test('reports each bad entry, not only the first', async () => {

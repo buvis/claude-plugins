@@ -52,7 +52,9 @@ const show = (value) => {
 
 async function entryProblem(plugin, fetchFn) {
   if (typeof plugin.version !== 'string' || plugin.version === '') return 'no version in the marketplace entry';
-  if (!SOURCE_URL.test(plugin.source?.url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
+  // Another source type installs from its own fields (repo, package), not from the url that this check reads.
+  if (plugin.source?.source !== 'url') return 'source.source must be "url"';
+  if (!SOURCE_URL.test(plugin.source.url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
   const pin = ['ref', 'sha', 'path'].find((key) => plugin.source[key] !== undefined);
   if (pin) return `source.${pin} is set, but this check reads only the root of master or main`;
   let upstream;
