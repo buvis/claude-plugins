@@ -43,20 +43,28 @@ async function upstreamManifest(repoUrl, fetchFn) {
   throw new Error(`plugin.json not found on master or main for ${repoUrl}`);
 }
 
+// A value from upstream goes into the output only in this form, so a crafted
+// plugin.json cannot write a line of its own.
+const show = (value) => {
+  if (value === undefined) return '(missing)';
+  return typeof value === 'string' && /^[\w.+-]{1,64}$/.test(value) ? value : '(not a plain value)';
+};
+
 async function entryProblem(plugin, fetchFn) {
   if (typeof plugin.version !== 'string' || plugin.version === '') return 'no version in the marketplace entry';
-  if (!SOURCE_URL.test(plugin.source?.url ?? '')) return 'source.url must be https://github.com/buvis/<repo>.git';
-  if (plugin.source.ref !== undefined) return 'source.ref is set, but this check reads only master or main';
+  if (!SOURCE_URL.test(plugin.source?.url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
+  const pin = ['ref', 'sha', 'path'].find((key) => plugin.source[key] !== undefined);
+  if (pin) return `source.${pin} is set, but this check reads only the root of master or main`;
   let upstream;
   try {
     upstream = await upstreamManifest(plugin.source.url, fetchFn);
   } catch (err) {
     return err.message;
   }
-  if (upstream?.name !== plugin.name) return `upstream plugin.json is named ${JSON.stringify(upstream?.name)}`;
+  if (upstream?.name !== plugin.name) return `upstream plugin.json is named ${show(upstream?.name)}`;
   const status = upstream.version === plugin.version ? 'ok' : 'DRIFT';
-  console.log(`${status.padEnd(5)} ${plugin.name.padEnd(16)} marketplace=${plugin.version} upstream=${upstream.version}`);
-  if (upstream.version !== plugin.version) return `marketplace ${plugin.version} != upstream ${upstream.version}`;
+  console.log(`${status.padEnd(5)} ${plugin.name.padEnd(16)} marketplace=${plugin.version} upstream=${show(upstream.version)}`);
+  if (upstream.version !== plugin.version) return `marketplace ${plugin.version} != upstream ${show(upstream.version)}`;
   return null;
 }
 
