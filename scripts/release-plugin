@@ -35,9 +35,9 @@ RELEASE_STAGE=""
 report_partial() {
   case "$RELEASE_STAGE" in
     tagged)
-      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created. They exist only in $REPO_ROOT and nothing is pushed." >&2
-      echo "[release] Finish by hand: in $REPO_ROOT push origin master, then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
-      echo "[release] Or undo in $REPO_ROOT: git tag -d v$VERSION, then git reset --hard HEAD~1 (only while \"chore: release v$VERSION\" is the last commit). Do not run the release again before you do one of the two." >&2
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created in $REPO_ROOT. The push of master failed." >&2
+      echo "[release] Undo in $REPO_ROOT, then run the release again: git fetch origin, then check that git log --oneline origin/master..master shows only \"chore: release v$VERSION\" (if it shows no line, the release commit is on origin: do not undo), then git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in)." >&2
+      echo "[release] Or finish by hand, only if origin master did not move (a push that says \"fetch first\" means it moved: undo): in $REPO_ROOT push origin master, then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
       ;;
     master-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
@@ -125,8 +125,6 @@ PLUGIN_NAME=$(jq -r '.name // empty' "$PLUGIN_JSON")
 step "checking marketplace repo at $MARKETPLACE_ROOT"
 [ -f "$MARKETPLACE" ] || { echo "Error: $MARKETPLACE not found" >&2; exit 1; }
 [ -z "$(git -C "$MARKETPLACE_ROOT" status --porcelain)" ] || { echo "Error: marketplace repo has uncommitted changes" >&2; exit 1; }
-jq -e --arg name "$PLUGIN_NAME" 'any(.plugins[]; .name == $name)' "$MARKETPLACE" >/dev/null \
-  || { echo "Error: no entry named $PLUGIN_NAME in $MARKETPLACE - add the entry before the first release" >&2; exit 1; }
 
 # The release pushes the marketplace master. On another branch the bump would
 # stay local, and unpushed commits would go public with it.
@@ -137,11 +135,16 @@ if [ "$MARKET_BRANCH" != "master" ]; then
   exit 1
 fi
 git -C "$MARKETPLACE_ROOT" fetch -q origin master
-read -r MARKET_AHEAD MARKET_BEHIND <<< "$(git -C "$MARKETPLACE_ROOT" rev-list --left-right --count HEAD...origin/master)"
+MARKET_COUNTS=$(git -C "$MARKETPLACE_ROOT" rev-list --left-right --count HEAD...origin/master) \
+  || { echo "Error: cannot compare the marketplace repo with origin/master" >&2; exit 1; }
+read -r MARKET_AHEAD MARKET_BEHIND <<< "$MARKET_COUNTS"
 if [ "$MARKET_AHEAD" != "0" ] || [ "$MARKET_BEHIND" != "0" ]; then
   echo "Error: marketplace repo master is $MARKET_AHEAD ahead of and $MARKET_BEHIND behind origin/master - push or pull it before the release" >&2
   exit 1
 fi
+# After the comparison: a clone that is only behind can lack an entry that origin has.
+jq -e --arg name "$PLUGIN_NAME" 'any(.plugins[]; .name == $name)' "$MARKETPLACE" >/dev/null \
+  || { echo "Error: no entry named $PLUGIN_NAME in $MARKETPLACE - add the entry before the first release" >&2; exit 1; }
 
 step "checking working tree is clean"
 if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
@@ -172,9 +175,10 @@ fi
 
 step "computing new version ($BUMP)"
 CURRENT=$(jq -r .version "$PLUGIN_JSON")
-# The fields go into shell arithmetic, which runs commands hidden in a value.
-[[ "$CURRENT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
-  || { echo "Error: .version in $PLUGIN_JSON is '$CURRENT' - expected N.N.N with digits only" >&2; exit 1; }
+# The fields go into shell arithmetic, which runs commands hidden in a value
+# and reads a leading zero as octal.
+[[ "$CURRENT" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
+  || { echo "Error: .version in $PLUGIN_JSON is '$CURRENT' - expected N.N.N with digits only and no leading zero" >&2; exit 1; }
 IFS=. read -r MAJ MIN PAT <<< "$CURRENT"
 case "$BUMP" in
   patch) PAT=$((PAT + 1)) ;;

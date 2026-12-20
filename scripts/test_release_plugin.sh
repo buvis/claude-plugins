@@ -203,22 +203,31 @@ cat > "$case_dir/plugin.git/hooks/pre-receive" <<'EOF'
 exit 1
 EOF
 chmod +x "$case_dir/plugin.git/hooks/pre-receive"
+# A file that git status hides: the release commit takes it in (git add -A).
+git -C "$plugin" config status.showUntrackedFiles no
+echo "private note" > "$plugin/notes.txt"
 
 out="$ROOT/case1.out"; err="$ROOT/case1.err"
 run_release "$plugin" "$out" "$err"; status=$?
 
 assert_lines_in_order "plugin-master-push-rejected" "$err" \
   "[release] FAILED during: pushing master + tag" \
-  "[release] PARTIAL: step \"pushing master + tag\" failed after the release commit and tag v0.1.1 were created. They exist only in $plugin and nothing is pushed." \
-  "[release] Finish by hand: in $plugin push origin master, then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1" \
-  "[release] Or undo in $plugin: git tag -d v0.1.1, then git reset --hard HEAD~1 (only while \"chore: release v0.1.1\" is the last commit). Do not run the release again before you do one of the two."
+  "[release] PARTIAL: step \"pushing master + tag\" failed after the release commit and tag v0.1.1 were created in $plugin. The push of master failed." \
+  "[release] Undo in $plugin, then run the release again: git fetch origin, then check that git log --oneline origin/master..master shows only \"chore: release v0.1.1\" (if it shows no line, the release commit is on origin: do not undo), then git tag -d v0.1.1, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in)." \
+  "[release] Or finish by hand, only if origin master did not move (a push that says \"fetch first\" means it moved: undo): in $plugin push origin master, then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
 assert_exit_nonzero "plugin-master-push-rejected" "$status"
 
-# The printed undo leaves a repo that releases again. Without it the rerun
-# stopped at "[Unreleased] section empty".
+# The printed undo keeps the file that the release commit took in, and it
+# leaves a repo that releases again. Without the undo the rerun stopped at
+# "[Unreleased] section empty".
 rm "$case_dir/plugin.git/hooks/pre-receive"
+git -C "$plugin" fetch -q origin
+ahead=$(git -C "$plugin" log --format=%s origin/master..master)
+[ "$ahead" = "chore: release v0.1.1" ] || fail "plugin-master-push-rejected" "only the release commit ahead of origin, got: $ahead" "$err"
 git -C "$plugin" tag -d v0.1.1 >/dev/null
-git -C "$plugin" reset -q --hard HEAD~1
+git -C "$plugin" reset -q HEAD~1
+git -C "$plugin" checkout -q -- .
+[ -f "$plugin/notes.txt" ] || fail "plugin-master-push-rejected" "notes.txt still on disk after the printed undo" "$err"
 run_release "$plugin" "$out" "$err"; status=$?
 assert_exit_eq "plugin-master-push-rejected (rerun after undo)" "$status" 0
 assert_contains "plugin-master-push-rejected (rerun after undo)" "released demo v0.1.1" "$out"
@@ -690,6 +699,46 @@ assert_contains "marketplace-behind" "Error: marketplace repo master is 0 ahead 
 assert_exit_eq "marketplace-behind" "$status" 1
 assert_nothing_released "marketplace-behind" "$market_sha"
 
+# --- Case 22b: the clone is behind an origin that has the entry - the
+# message names the pull, not a missing entry ---
+case_dir="$ROOT/marketplace-behind-entry-on-origin"
+setup_fixture "$case_dir" no
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/market.git" "$scratch"
+jq '.plugins += [{"name": "demo", "version": "0.1.0"}]' "$scratch/.claude-plugin/marketplace.json" > "$case_dir/marketplace.new"
+mv "$case_dir/marketplace.new" "$scratch/.claude-plugin/marketplace.json"
+git -C "$scratch" commit -q -am "add the demo entry"
+git -C "$scratch" push -q origin master
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case22b.out"; err="$ROOT/case22b.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "marketplace-behind-entry-on-origin" "Error: marketplace repo master is 0 ahead of and 1 behind origin/master - push or pull it before the release" "$err"
+assert_not_contains "marketplace-behind-entry-on-origin" "no entry named demo" "$err"
+assert_exit_eq "marketplace-behind-entry-on-origin" "$status" 1
+assert_nothing_released "marketplace-behind-entry-on-origin" "$market_sha"
+
+# --- Case 22c: the clone has no origin/master ref to compare with - a clear
+# error, not a message with two empty counts ---
+case_dir="$ROOT/marketplace-no-origin-master-ref"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$market" config remote.origin.fetch "+refs/heads/*:refs/remotes/elsewhere/*"
+git -C "$market" update-ref -d refs/remotes/origin/master
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case22c.out"; err="$ROOT/case22c.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "marketplace-no-origin-master-ref" "Error: cannot compare the marketplace repo with origin/master" "$err"
+assert_not_contains "marketplace-no-origin-master-ref" "ahead of and" "$err"
+assert_exit_eq "marketplace-no-origin-master-ref" "$status" 1
+assert_nothing_released "marketplace-no-origin-master-ref" "$market_sha"
+
 # Asserts that a refused release left the plugin repo as it was: HEAD at
 # "$2", no local tag, clean tree.
 assert_plugin_untouched() {
@@ -739,6 +788,29 @@ assert_contains "version-holds-command" "expected N.N.N with digits only" "$err"
 assert_exit_eq "version-holds-command" "$status" 1
 [ ! -e "$plugin/PWNED" ] || fail "version-holds-command" "no file PWNED in the plugin repo" "$err"
 assert_plugin_untouched "version-holds-command" "$head_sha"
+
+# --- Case 25: versions that a loose pattern lets through - a leading zero is
+# octal for the shell, and a command beside a valid version still runs ---
+i=0
+for crafted in '0.1.08' '0.1.0+BASH_VERSINFO[$(touch PWNED)0]' 'BASH_VERSINFO[$(touch PWNED)0]+0.1.0'; do
+  i=$((i + 1))
+  case_dir="$ROOT/version-loose-$i"
+  setup_fixture "$case_dir" yes
+  plugin="$case_dir/plugin"
+  market="$case_dir/market"
+  jq --arg v "$crafted" '.version = $v' "$plugin/.claude-plugin/plugin.json" > "$case_dir/plugin.json.new"
+  mv "$case_dir/plugin.json.new" "$plugin/.claude-plugin/plugin.json"
+  git -C "$plugin" commit -q -am "craft version"
+  head_sha=$(git -C "$plugin" rev-parse HEAD)
+
+  out="$ROOT/case25-$i.out"; err="$ROOT/case25-$i.err"
+  run_release "$plugin" "$out" "$err"; status=$?
+
+  assert_contains "version-loose-$i" "is '$crafted' - expected N.N.N with digits only and no leading zero" "$err"
+  assert_exit_eq "version-loose-$i" "$status" 1
+  [ ! -e "$plugin/PWNED" ] || fail "version-loose-$i" "no file PWNED in the plugin repo" "$err"
+  assert_plugin_untouched "version-loose-$i" "$head_sha"
+done
 
 echo "All release-plugin partial-release report cases passed."
 exit 0
