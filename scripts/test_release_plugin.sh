@@ -203,9 +203,6 @@ cat > "$case_dir/plugin.git/hooks/pre-receive" <<'EOF'
 exit 1
 EOF
 chmod +x "$case_dir/plugin.git/hooks/pre-receive"
-# A file that git status hides: the release commit takes it in (git add -A).
-git -C "$plugin" config status.showUntrackedFiles no
-echo "private note" > "$plugin/notes.txt"
 
 out="$ROOT/case1.out"; err="$ROOT/case1.err"
 run_release "$plugin" "$out" "$err"; status=$?
@@ -213,21 +210,20 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "plugin-master-push-rejected" "$err" \
   "[release] FAILED during: pushing master + tag" \
   "[release] PARTIAL: step \"pushing master + tag\" failed after the release commit and tag v0.1.1 were created in $plugin. The push of master failed." \
-  "[release] Undo in $plugin, then run the release again: git fetch origin, then check that git log --oneline origin/master..master shows only \"chore: release v0.1.1\" (if it shows no line, the release commit is on origin: do not undo), then git tag -d v0.1.1, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in)." \
-  "[release] Or finish by hand, only if origin master did not move (a push that says \"fetch first\" means it moved: undo): in $plugin push origin master, then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
+  "[release] Check first, in $plugin: git fetch origin, then git log -1 --format=%s origin/master..master. If it prints nothing, the release commit is on origin: do not undo, and finish by hand from \"push origin v0.1.1\". If it prints \"chore: release v0.1.1\", undo or finish by hand." \
+  "[release] Undo in $plugin, then run the release again: git tag -d v0.1.1, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." \
+  "[release] Finish by hand: in $plugin push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
 assert_exit_nonzero "plugin-master-push-rejected" "$status"
 
-# The printed undo keeps the file that the release commit took in, and it
-# leaves a repo that releases again. Without the undo the rerun stopped at
-# "[Unreleased] section empty".
+# The printed check and undo, run to the letter, leave a repo that releases
+# again. Without the undo the rerun stopped at "[Unreleased] section empty".
 rm "$case_dir/plugin.git/hooks/pre-receive"
 git -C "$plugin" fetch -q origin
-ahead=$(git -C "$plugin" log --format=%s origin/master..master)
-[ "$ahead" = "chore: release v0.1.1" ] || fail "plugin-master-push-rejected" "only the release commit ahead of origin, got: $ahead" "$err"
+ahead=$(git -C "$plugin" log -1 --format=%s origin/master..master)
+[ "$ahead" = "chore: release v0.1.1" ] || fail "plugin-master-push-rejected" "the release commit ahead of origin, got: $ahead" "$err"
 git -C "$plugin" tag -d v0.1.1 >/dev/null
 git -C "$plugin" reset -q HEAD~1
 git -C "$plugin" checkout -q -- .
-[ -f "$plugin/notes.txt" ] || fail "plugin-master-push-rejected" "notes.txt still on disk after the printed undo" "$err"
 run_release "$plugin" "$out" "$err"; status=$?
 assert_exit_eq "plugin-master-push-rejected (rerun after undo)" "$status" 0
 assert_contains "plugin-master-push-rejected (rerun after undo)" "released demo v0.1.1" "$out"
@@ -790,9 +786,10 @@ assert_exit_eq "version-holds-command" "$status" 1
 assert_plugin_untouched "version-holds-command" "$head_sha"
 
 # --- Case 25: versions that a loose pattern lets through - a leading zero is
-# octal for the shell, and a command beside a valid version still runs ---
+# octal for the shell (in each field), a field past 2^63 wraps to a negative
+# number, and a command beside a valid version still runs ---
 i=0
-for crafted in '0.1.08' '0.1.0+BASH_VERSINFO[$(touch PWNED)0]' 'BASH_VERSINFO[$(touch PWNED)0]+0.1.0'; do
+for crafted in '0.1.08' '0.01.0' '01.1.0' '0.1.9223372036854775807' '0.1.0+BASH_VERSINFO[$(touch PWNED)0]' 'BASH_VERSINFO[$(touch PWNED)0]+0.1.0'; do
   i=$((i + 1))
   case_dir="$ROOT/version-loose-$i"
   setup_fixture "$case_dir" yes
@@ -806,11 +803,29 @@ for crafted in '0.1.08' '0.1.0+BASH_VERSINFO[$(touch PWNED)0]' 'BASH_VERSINFO[$(
   out="$ROOT/case25-$i.out"; err="$ROOT/case25-$i.err"
   run_release "$plugin" "$out" "$err"; status=$?
 
-  assert_contains "version-loose-$i" "is '$crafted' - expected N.N.N with digits only and no leading zero" "$err"
+  assert_contains "version-loose-$i" "is '$crafted' - expected N.N.N with digits only, no leading zero and at most 9 digits in a field" "$err"
   assert_exit_eq "version-loose-$i" "$status" 1
   [ ! -e "$plugin/PWNED" ] || fail "version-loose-$i" "no file PWNED in the plugin repo" "$err"
   assert_plugin_untouched "version-loose-$i" "$head_sha"
 done
+
+# --- Case 26: an untracked file that status.showUntrackedFiles=no hides - the
+# release commit would take it in (git add -A) and publish it ---
+case_dir="$ROOT/hidden-untracked-file"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$plugin" config status.showUntrackedFiles no
+echo "private note" > "$plugin/notes.txt"
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+
+out="$ROOT/case26.out"; err="$ROOT/case26.err"
+run_release "$plugin" "$out" "$err"; status=$?
+
+assert_contains "hidden-untracked-file" "Error: working tree has uncommitted changes" "$err"
+assert_contains "hidden-untracked-file" "?? notes.txt" "$err"
+assert_exit_eq "hidden-untracked-file" "$status" 1
+assert_nothing_released "hidden-untracked-file" "$market_sha"
 
 echo "All release-plugin partial-release report cases passed."
 exit 0

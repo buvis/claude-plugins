@@ -36,8 +36,9 @@ report_partial() {
   case "$RELEASE_STAGE" in
     tagged)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created in $REPO_ROOT. The push of master failed." >&2
-      echo "[release] Undo in $REPO_ROOT, then run the release again: git fetch origin, then check that git log --oneline origin/master..master shows only \"chore: release v$VERSION\" (if it shows no line, the release commit is on origin: do not undo), then git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in)." >&2
-      echo "[release] Or finish by hand, only if origin master did not move (a push that says \"fetch first\" means it moved: undo): in $REPO_ROOT push origin master, then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
+      echo "[release] Check first, in $REPO_ROOT: git fetch origin, then git log -1 --format=%s origin/master..master. If it prints nothing, the release commit is on origin: do not undo, and finish by hand from \"push origin v$VERSION\". If it prints \"chore: release v$VERSION\", undo or finish by hand." >&2
+      echo "[release] Undo in $REPO_ROOT, then run the release again: git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
       ;;
     master-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
@@ -147,9 +148,11 @@ jq -e --arg name "$PLUGIN_NAME" 'any(.plugins[]; .name == $name)' "$MARKETPLACE"
   || { echo "Error: no entry named $PLUGIN_NAME in $MARKETPLACE - add the entry before the first release" >&2; exit 1; }
 
 step "checking working tree is clean"
-if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
+# --untracked-files: the release commit takes in each untracked file (git add
+# -A), also one that status.showUntrackedFiles=no hides from a plain status.
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=normal)" ]; then
   echo "Error: working tree has uncommitted changes" >&2
-  git -C "$REPO_ROOT" status --short >&2
+  git -C "$REPO_ROOT" status --short --untracked-files=normal >&2
   exit 1
 fi
 
@@ -175,10 +178,10 @@ fi
 
 step "computing new version ($BUMP)"
 CURRENT=$(jq -r .version "$PLUGIN_JSON")
-# The fields go into shell arithmetic, which runs commands hidden in a value
-# and reads a leading zero as octal.
-[[ "$CURRENT" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-  || { echo "Error: .version in $PLUGIN_JSON is '$CURRENT' - expected N.N.N with digits only and no leading zero" >&2; exit 1; }
+# The fields go into shell arithmetic, which runs commands hidden in a value,
+# reads a leading zero as octal and wraps to a negative number past 2^63.
+[[ "$CURRENT" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] \
+  || { echo "Error: .version in $PLUGIN_JSON is '$CURRENT' - expected N.N.N with digits only, no leading zero and at most 9 digits in a field" >&2; exit 1; }
 IFS=. read -r MAJ MIN PAT <<< "$CURRENT"
 case "$BUMP" in
   patch) PAT=$((PAT + 1)) ;;
