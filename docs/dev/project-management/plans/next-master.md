@@ -14,7 +14,8 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
    For `claude-loupe`, run `../claude-plugins/scripts/release-plugin publish <version>` from its checkout. Its wrapper does not support `publish`.
 4. Attended: walk the agoge findings. Run /run-agoge --resume docs/dev/project-management/audit-results/agoge-2026-12-14.md before the next plugin release.
    Check findings 1–4, 7, 9, 12–13, 15–19, and 21 against commits `112e35d`, `6d48d49`, `518cd76`, and `819c9f5` when recording their status.
-   A Claude triage gave each of the 21 findings a disposition on 2026-12-20: `reviews/202612140927-triage.md`. 14 are fixed, and an independent review of the fixes is applied (`d563b63`, `40c9694`, `03bdf90`). Open: 5, 6, 8, 10, 14, 20 (steps 6 to 9) and 11 (the next aegis release). The walk can confirm or change each disposition.
+   A Claude triage gave each of the 21 findings a disposition on 2026-12-20: `reviews/202612140927-triage.md`. 14 are fixed, and an independent review of the fixes is applied (`d563b63`, `40c9694`, `03bdf90`). Open: 5, 6, 8, 10, 14, 20 (steps 6 to 9). Finding 11 is fixed (`976da14`). The walk can confirm or change each disposition.
+   The walk did not come first: Claude released aegis 0.5.0 with the shared script on 2026-12-22 (`6cdf6f6`). Each stage of that release ended with no error. The findings about the release script were fixed and reviewed before it.
 5. Resolve the release recovery gaps recorded in `112e35d`
    Detect an unpushed release commit during preflight. Add recovery guidance for a failure between the version stamp and tag creation.
    A rerun after a failure at the stage `tagged` still stops at "[Unreleased] section empty" until the printed undo is done.
