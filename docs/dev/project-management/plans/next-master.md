@@ -8,11 +8,11 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
 2. Run the batch: PRDs 00006 and 00007 DONE 2026-12-14
    PRD 00006 is in `prds/done/00006-report-release-partial-state-v1.md`.
    PRD 00007 is in `prds/done/00007-guard-branch-and-publish-github-release-v1.md`.
->>> 3. Attended: publish the GitHub Releases of the past tags
+3. Attended: publish the GitHub Releases of the past tags DONE 2026-12-30.
    GitHub check on 2026-12-16 found 55 tags without published releases across the seven active plugin repos. The frozen `claude-autopilot` repo has 21 more and stays out of the backfill.
    Match remote tags against published releases. Use `dev/bin/release publish <version>` from each plugin checkout that uses the shared script.
    For `claude-loupe`, run `../claude-plugins/scripts/release-plugin publish <version>` from its checkout. Its wrapper does not support `publish`.
-4. Attended: walk the agoge findings. Run /run-agoge --resume docs/dev/project-management/audit-results/agoge-2026-12-14.md before the next plugin release.
+>>> 4. Attended: walk the agoge findings. Run /run-agoge --resume docs/dev/project-management/audit-results/agoge-2026-12-14.md before the next plugin release.
    Check findings 1–4, 7, 9, 12–13, 15–19, and 21 against commits `112e35d`, `6d48d49`, `518cd76`, and `819c9f5` when recording their status.
    A Claude triage gave each of the 21 findings a disposition on 2026-12-20: `reviews/202612140927-triage.md`. 14 are fixed, and an independent review of the fixes is applied (`d563b63`, `40c9694`, `03bdf90`). Open: 5, 6, 8, 10, 14, 20 (steps 6 to 9). Finding 11 is fixed (`976da14`). The walk can confirm or change each disposition.
    The walk did not come first: Claude released aegis 0.5.0 with the shared script on 2026-12-22 (`6cdf6f6`). Each stage of that release ended with no error. The findings about the release script were fixed and reviewed before it.
