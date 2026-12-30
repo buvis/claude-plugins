@@ -155,9 +155,14 @@ EOF
   git -C "$plugin" push -q origin master
 
   if [ "$include_demo" = "yes" ]; then
-    cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
-{"plugins": [{"name": "demo", "version": "0.1.0"}, {"name": "other", "version": "1.0.0"}]}
-EOF
+    # The real shape: a url source. DEMO_REF=v0.1.0 gives a later pin, unset a first pin.
+    jq -n --arg ref "${DEMO_REF:-}" '
+      {"plugins": [
+        {"name": "demo", "version": "0.1.0",
+         "source": ({"source": "url", "url": "https://github.com/buvis/claude-demo.git"} + (if $ref == "" then {} else {"ref": $ref} end))},
+        {"name": "other", "version": "1.0.0",
+         "source": {"source": "url", "url": "https://github.com/buvis/claude-other.git", "ref": "v1.0.0"}}
+      ]}' > "$market/.claude-plugin/marketplace.json"
   else
     cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
 {"plugins": [{"name": "other", "version": "1.0.0"}]}
@@ -212,7 +217,7 @@ assert_lines_in_order "plugin-master-push-rejected" "$err" \
   "[release] PARTIAL: step \"pushing master + tag\" failed after the release commit and tag v0.1.1 were created in $plugin. The push of master failed." \
   "[release] Check first, in $plugin: git fetch origin, then git log -1 --format=%s origin/master..master. If it prints nothing, the release commit is on origin: do not undo, and finish by hand from \"push origin v0.1.1\". If it prints \"chore: release v0.1.1\", undo or finish by hand." \
   "[release] Undo in $plugin, then run the release again: git tag -d v0.1.1, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." \
-  "[release] Finish by hand: in $plugin push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
+  "[release] Finish by hand: in $plugin push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
 assert_exit_nonzero "plugin-master-push-rejected" "$status"
 
 # The printed check and undo, run to the letter, leave a repo that releases
@@ -251,7 +256,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "tag-push-rejected" "$err" \
   "[release] FAILED during: pushing master + tag" \
   "[release] PARTIAL: step \"pushing master + tag\" failed after demo master was pushed. Tag v0.1.1 is not pushed and the central marketplace is not bumped." \
-  "[release] Finish by hand: in $plugin push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+  "[release] Finish by hand: in $plugin push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_nonzero "tag-push-rejected" "$status"
 
 # --- Case 3: no central marketplace entry - refused before any change ---
@@ -292,7 +297,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "central-entry-removed-mid-release" "$err" \
   "Error: no central marketplace entry named demo was stamped to v0.1.1" \
   "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_eq "central-entry-removed-mid-release" "$status" 1
 
 # --- Case 4: the stamp operation changed another plugin's entry too ---
@@ -315,7 +320,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "other-entry-changed" "$err" \
   "Error: central stamp changed other plugins' entries - reverting, not pushing" \
   "[release] PARTIAL: step \"verifying central stamp touched only demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_eq "other-entry-changed" "$status" 1
 
 # --- Case 5: marketplace commit rejected ---
@@ -335,7 +340,7 @@ run_release "$plugin" "$out" "$err"; status=$?
 assert_lines_in_order "marketplace-commit-rejected" "$err" \
   "[release] FAILED during: committing central marketplace bump for demo" \
   "[release] PARTIAL: step \"committing central marketplace bump for demo\" failed after demo v0.1.1 was pushed and tagged. The central marketplace is not bumped." \
-  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to 0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
+  "[release] Finish by hand in $market: set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1"
 assert_exit_nonzero "marketplace-commit-rejected" "$status"
 
 # --- Case 6: marketplace push rejected ---
@@ -826,6 +831,65 @@ assert_contains "hidden-untracked-file" "Error: working tree has uncommitted cha
 assert_contains "hidden-untracked-file" "?? notes.txt" "$err"
 assert_exit_eq "hidden-untracked-file" "$status" 1
 assert_nothing_released "hidden-untracked-file" "$market_sha"
+
+# --- Cases 27-30: the central stamp pins version and source.ref together ---
+central_entry() { # case_dir name -> the entry in the bare market master, as compact JSON
+  git --git-dir="$1/market.git" show master:.claude-plugin/marketplace.json | jq -c --arg n "$2" '.plugins[] | select(.name == $n)'
+}
+
+# first release pins the entry to the new tag
+case_dir="$ROOT/first-pin"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+out="$ROOT/case27.out"; err="$ROOT/case27.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "first release pins the entry to the new tag" "$status" 0
+got=$(central_entry "$case_dir" demo)
+want='{"name":"demo","version":"0.1.1","source":{"source":"url","url":"https://github.com/buvis/claude-demo.git","ref":"v0.1.1"}}'
+[ "$got" = "$want" ] || fail "first release pins the entry to the new tag" "$want, got $got" "$err"
+
+# later release moves the pin with the version
+case_dir="$ROOT/later-pin"
+DEMO_REF=v0.1.0 setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+out="$ROOT/case28.out"; err="$ROOT/case28.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "later release moves the pin with the version" "$status" 0
+got=$(central_entry "$case_dir" demo)
+[ "$got" = "$want" ] || fail "later release moves the pin with the version" "$want, got $got" "$err"
+
+# other entries and the url are untouched by the stamp
+want_other='{"name":"other","version":"1.0.0","source":{"source":"url","url":"https://github.com/buvis/claude-other.git","ref":"v1.0.0"}}'
+[ "$(central_entry "$case_dir" other)" = "$want_other" ] \
+  || fail "other entries and the url are untouched by the stamp" "$want_other" "$err"
+
+# a stamp that leaves a wrong ref is refused and reverted (failed validation)
+case_dir="$ROOT/bad-ref-stamp"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+sed -i.bak 's/source.ref = ("v" + $v)/source.ref = "v0.0.0"/' "$market/scripts/release-plugin" && rm -f "$market/scripts/release-plugin.bak"
+git -C "$market" commit -q -am "break the stamp"
+git -C "$market" push -q origin master
+out="$ROOT/case29.out"; err="$ROOT/case29.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "bad-ref-stamp" "$status"
+assert_contains "bad-ref-stamp" "Error: no central marketplace entry named demo was stamped to v0.1.1" "$err"
+[ "$(central_entry "$case_dir" demo | jq -r '.source.ref // "none"')" = "none" ] \
+  || fail "bad-ref-stamp" "central master still unpinned" "$err"
+
+# recovery text names version and ref
+case_dir="$ROOT/recovery-wording"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+git -C "$plugin" remote set-url --push origin "$case_dir/missing.git"
+out="$ROOT/case30.out"; err="$ROOT/case30.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "recovery text names version and ref" "$status"
+assert_contains "recovery text names version and ref" "to version 0.1.1 and its source.ref to v0.1.1, commit" "$err"
+assert_not_contains "recovery text names version and ref" "to 0.1.1, commit" "$err"
+[ "$(grep -c 'to version \$VERSION and its source.ref to v\$VERSION, commit' "$REAL_RELEASE_SCRIPT")" = "3" ] \
+  || fail "recovery text names version and ref" "three stages carry the new wording" "$err"
 
 echo "All release-plugin partial-release report cases passed."
 exit 0

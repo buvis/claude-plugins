@@ -24,6 +24,21 @@ function rawPluginUrl(repoUrl, branch) {
   return `${base}/${branch}/.claude-plugin/plugin.json`;
 }
 
+// Reads the manifest at a release tag only. No fallback to a branch.
+async function tagManifest(repoUrl, ref, fetchFn) {
+  const url = rawPluginUrl(repoUrl, ref);
+  const res = await fetchFn(url);
+  if (res.ok) {
+    try {
+      return JSON.parse(await res.text());
+    } catch {
+      throw new Error(`invalid JSON at ${url}`);
+    }
+  }
+  if (res.status === 404) throw new Error(`tag ${show(ref)} or its plugin.json not found for ${repoUrl}`);
+  throw new Error(`HTTP ${res.status} fetching ${url}`);
+}
+
 async function upstreamManifest(repoUrl, fetchFn) {
   for (const branch of ['master', 'main']) {
     const url = rawPluginUrl(repoUrl, branch);
@@ -55,11 +70,15 @@ async function entryProblem(plugin, fetchFn) {
   // Another source type installs from its own fields (repo, package), not from the url that this check reads.
   if (plugin.source?.source !== 'url') return 'source.source must be "url"';
   if (!SOURCE_URL.test(plugin.source.url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
-  const pin = ['ref', 'sha', 'path'].find((key) => plugin.source[key] !== undefined);
+  const pin = ['sha', 'path'].find((key) => plugin.source[key] !== undefined);
   if (pin) return `source.${pin} is set, but this check reads only the root of master or main`;
+  const { ref } = plugin.source;
+  if (ref !== undefined && ref !== `v${plugin.version}`) return `source.ref must be v${plugin.version}`;
   let upstream;
   try {
-    upstream = await upstreamManifest(plugin.source.url, fetchFn);
+    upstream = ref === undefined
+      ? await upstreamManifest(plugin.source.url, fetchFn)
+      : await tagManifest(plugin.source.url, ref, fetchFn);
   } catch (err) {
     return err.message;
   }

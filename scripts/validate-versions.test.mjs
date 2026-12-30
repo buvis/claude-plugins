@@ -54,15 +54,80 @@ test('rejects an upstream plugin with a different name', async () => {
   assert.deepEqual(await check(entry(), { name: 'warden', version: '1.2.3' }), ['demo: upstream plugin.json is named warden']);
 });
 
-test('rejects an entry that pins a ref, a commit or a subdirectory', async () => {
-  for (const [key, value] of [['ref', 'v1'], ['sha', 'a'.repeat(40)], ['path', 'plugins/demo']]) {
-    const calls = [];
-    const pinned = entry({ source: { source: 'url', url: 'https://github.com/buvis/claude-demo.git', [key]: value } });
-    assert.deepEqual(await check(pinned, { name: 'demo', version: '1.2.3' }, calls), [
-      `demo: source.${key} is set, but this check reads only the root of master or main`,
-    ]);
-    assert.deepEqual(calls, [], key);
+const URL_ = 'https://github.com/buvis/claude-demo.git';
+const RAW = 'https://raw.githubusercontent.com/buvis/claude-demo';
+const pinned = (over = {}) => entry({ source: { source: 'url', url: URL_, ref: 'v1.2.3', ...over } });
+const OK = { name: 'demo', version: '1.2.3' };
+
+test('rejects a source sha or path, also beside a valid ref', async () => {
+  for (const [key, value] of [['sha', 'a'.repeat(40)], ['path', 'plugins/demo']]) {
+    for (const ref of [undefined, 'v1.2.3']) {
+      const calls = [];
+      const plugin = entry({ source: { source: 'url', url: URL_, ref, [key]: value } });
+      assert.deepEqual(await check(plugin, OK, calls), [
+        `demo: source.${key} is set, but this check reads only the root of master or main`,
+      ]);
+      assert.deepEqual(calls, [], key);
+    }
   }
+});
+
+test('rejects a ref that is not the release tag of the version', async () => {
+  for (const ref of ['v1', 'v1.2.4', '1.2.3', 'master', '', 123, null]) {
+    const calls = [];
+    assert.deepEqual(await check(pinned({ ref }), OK, calls), ['demo: source.ref must be v1.2.3'], String(ref));
+    assert.deepEqual(calls, [], String(ref));
+  }
+});
+
+test('reads the tag for a pinned entry and never master or main', async () => {
+  const calls = [];
+  assert.deepEqual(await check(pinned(), OK, calls), []);
+  assert.deepEqual(calls, [`${RAW}/v1.2.3/.claude-plugin/plugin.json`]);
+});
+
+test('reports a missing tag without falling back to a branch', async () => {
+  const calls = [];
+  const missing = async (url) => {
+    calls.push(url);
+    return { ok: false, status: 404, text: async () => '' };
+  };
+  assert.deepEqual(await findProblems({ plugins: [pinned()] }, missing), [
+    `demo: tag v1.2.3 or its plugin.json not found for ${URL_}`,
+  ]);
+  assert.deepEqual(calls, [`${RAW}/v1.2.3/.claude-plugin/plugin.json`]);
+  const broken = async () => ({ ok: false, status: 500, text: async () => 'INTERNAL-MARKER-7f3' });
+  assert.deepEqual(await findProblems({ plugins: [pinned()] }, broken), [
+    `demo: HTTP 500 fetching ${RAW}/v1.2.3/.claude-plugin/plugin.json`,
+  ]);
+  assert.deepEqual(await check(pinned(), 'INTERNAL-MARKER-7f3 page'), [
+    `demo: invalid JSON at ${RAW}/v1.2.3/.claude-plugin/plugin.json`,
+  ]);
+});
+
+test('reports name and version drift at the tag', async () => {
+  assert.deepEqual(await check(pinned(), { name: 'demo', version: '1.2.4' }), ['demo: marketplace 1.2.3 != upstream 1.2.4']);
+  assert.deepEqual(await check(pinned(), { name: 'warden', version: '1.2.3' }), ['demo: upstream plugin.json is named warden']);
+});
+
+test('keeps the branch lookup for an entry without ref', async () => {
+  const calls = [];
+  assert.deepEqual(await check(entry(), OK, calls), []);
+  assert.deepEqual(calls, [`${RAW}/master/.claude-plugin/plugin.json`]);
+});
+
+test('validates a mixed catalog entry by entry', async () => {
+  const calls = [];
+  const marketplace = {
+    plugins: [pinned(), entry({ name: 'other', version: '2.0.0' }), pinned({ ref: 'v9' })],
+  };
+  const answer = async (url) => {
+    calls.push(url);
+    const tag = url.includes('/v1.2.3/');
+    return { ok: true, status: 200, text: async () => JSON.stringify(tag ? OK : { name: 'other', version: '2.0.0' }) };
+  };
+  assert.deepEqual(await findProblems(marketplace, answer), ['demo: source.ref must be v1.2.3']);
+  assert.deepEqual(calls, [`${RAW}/v1.2.3/.claude-plugin/plugin.json`, `${RAW}/master/.claude-plugin/plugin.json`]);
 });
 
 test('rejects a source outside the buvis organization and does not fetch it', async () => {

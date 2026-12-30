@@ -7,7 +7,7 @@
 #
 # Bumps the version in plugin.json, the repo's self-ref marketplace.json, and
 # package.json (when present), stamps CHANGELOG.md, commits, tags v$VERSION,
-# pushes, then bumps ONLY this plugin's entry in the central marketplace.json
+# pushes, then sets ONLY this plugin's entry (version and source.ref v$VERSION) in the central marketplace.json
 # in this repo - aborting if the stamp touched any other plugin's entry (guard
 # against the clobber that hit warden releases in 2026) - pushes it, and
 # publishes the GitHub Release.
@@ -38,15 +38,15 @@ report_partial() {
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created in $REPO_ROOT. The push of master failed." >&2
       echo "[release] Check first, in $REPO_ROOT: git fetch origin, then git log -1 --format=%s origin/master..master. If it prints nothing, the release commit is on origin: do not undo, and finish by hand from \"push origin v$VERSION\". If it prints \"chore: release v$VERSION\", undo or finish by hand." >&2
       echo "[release] Undo in $REPO_ROOT, then run the release again: git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." >&2
-      echo "[release] Finish by hand: in $REPO_ROOT push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to version $VERSION and its source.ref to v$VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
       ;;
     master-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
-      echo "[release] Finish by hand: in $REPO_ROOT push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
+      echo "[release] Finish by hand: in $REPO_ROOT push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to version $VERSION and its source.ref to v$VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
       ;;
     plugin-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace is not bumped." >&2
-      echo "[release] Finish by hand in $MARKETPLACE_ROOT: set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to $VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
+      echo "[release] Finish by hand in $MARKETPLACE_ROOT: set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to version $VERSION and its source.ref to v$VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION" >&2
       ;;
     marketplace-committed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME v$VERSION was pushed and tagged. The central marketplace bump is committed but not pushed." >&2
@@ -240,13 +240,13 @@ RELEASE_STAGE="plugin-pushed"
 
 step "bumping central marketplace entry for $PLUGIN_NAME to v$VERSION"
 jq --arg name "$PLUGIN_NAME" --arg v "$VERSION" '
-  .plugins = (.plugins | map(if .name == $name then .version = $v else . end))
+  .plugins = (.plugins | map(if .name == $name then .version = $v | .source.ref = ("v" + $v) else . end))
 ' "$MARKETPLACE" > "$MARKETPLACE.tmp"
 mv "$MARKETPLACE.tmp" "$MARKETPLACE"
 
 step "verifying central stamp touched only $PLUGIN_NAME"
-STAMPED=$(jq -r --arg name "$PLUGIN_NAME" '.plugins[] | select(.name == $name).version' "$MARKETPLACE")
-if [ "$STAMPED" != "$VERSION" ]; then
+STAMPED=$(jq -r --arg name "$PLUGIN_NAME" '.plugins[] | select(.name == $name) | "\(.version) \(.source.ref)"' "$MARKETPLACE")
+if [ "$STAMPED" != "$VERSION v$VERSION" ]; then
   echo "Error: no central marketplace entry named $PLUGIN_NAME was stamped to v$VERSION" >&2
   git -C "$MARKETPLACE_ROOT" checkout -- .claude-plugin/marketplace.json
   report_partial
