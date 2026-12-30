@@ -27,6 +27,11 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
    Checked against `scripts/release-plugin` at `4f59003`: both findings are still open (`git add -A`; no origin check).
    A throwaway copy with the PRD's code passed the suite and probes for both findings on 2026-12-30.
 9. The person decides a new name for claude-checkup, which the plugin validator reserves (QA finding 10)
-10. Run PRD 00009 (release only declared files, entry must match origin) with autopilot
-11. After PRD 00009: add dev/release-outputs in claude-warden and claude-checkup
-    Paths: `dist` in claude-warden, `dist/claude-checkup` in claude-checkup. Their release-build rewrites tracked files.
+10. Run PRD 00009 release-declared-files-and-matching-entry
+    Why: QA findings 8 and 14 (`audit-results/agoge-2026-12-14.md`), PRD written in step 8.
+    Do: `/autopilot:run-autopilot` on `prds/backlog/00009-release-declared-files-and-matching-entry-v1.md`.
+    Done when: the PRD is in `prds/done/` and `bash scripts/test_release_plugin.sh` passes on master.
+11. Add dev/release-outputs in claude-warden and claude-checkup
+    Why: after PRD 00009, a release stops when release-build rewrites tracked files that no repo declares.
+    Do: commit `dev/release-outputs` with `dist` in claude-warden and `dist/claude-checkup` in claude-checkup.
+    Done when: the file is on origin/master of each repo. Step 9 can rename claude-checkup first.
