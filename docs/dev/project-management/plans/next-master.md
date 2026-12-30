@@ -20,6 +20,7 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
    Detect an unpushed release commit during preflight. Add recovery guidance for a failure between the version stamp and tag creation.
    A rerun after a failure at the stage `tagged` still stops at "[Unreleased] section empty" until the printed undo is done.
    A local tag `v<version>` that exists before the release leaves a release commit and no recovery text.
+   Note 2026-12-30: fixed in `65f2900`. `bash scripts/test_release_plugin.sh` passes. Cases 31-35 and the case 1 rerun fail on the old script.
 6. Replace the loupe release script with the shared shim, in claude-loupe (QA finding 5)
 7. Fix the warden publish workflow and explain the v3.0.x tags, in claude-warden (QA findings 6 and 20)
 8. Write a PRD: the release commit takes only declared files, and the marketplace entry must match the repo (QA findings 8 and 14) DONE 2026-12-30.
