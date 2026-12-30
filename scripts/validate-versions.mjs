@@ -16,12 +16,13 @@ import { dirname, join } from 'node:path';
 // The check fetches what the manifest names, so it accepts buvis repos only.
 // A green result then means "same version as the buvis repo".
 const SOURCE_URL = /^https:\/\/github\.com\/buvis\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const MANIFEST_PATH = '.claude-plugin/plugin.json';
 
 // "https://github.com/buvis/claude-warden.git" + branch ->
 // "https://raw.githubusercontent.com/buvis/claude-warden/<branch>/.claude-plugin/plugin.json"
-function rawPluginUrl(repoUrl, branch) {
+function rawPluginUrl(repoUrl, branch, manifestPath = MANIFEST_PATH) {
   const base = repoUrl.replace(/\.git$/, '').replace('github.com', 'raw.githubusercontent.com');
-  return `${base}/${branch}/.claude-plugin/plugin.json`;
+  return `${base}/${branch}/${manifestPath}`;
 }
 
 // Reads the manifest at a release tag only. No fallback to a branch.
@@ -39,9 +40,9 @@ async function tagManifest(repoUrl, ref, fetchFn) {
   throw new Error(`HTTP ${res.status} fetching ${url}`);
 }
 
-async function upstreamManifest(repoUrl, fetchFn) {
+async function upstreamManifest(repoUrl, manifestPath, fetchFn) {
   for (const branch of ['master', 'main']) {
-    const url = rawPluginUrl(repoUrl, branch);
+    const url = rawPluginUrl(repoUrl, branch, manifestPath);
     const res = await fetchFn(url);
     if (res.ok) {
       try {
@@ -67,18 +68,30 @@ const show = (value) => {
 
 async function entryProblem(plugin, fetchFn) {
   if (typeof plugin.version !== 'string' || plugin.version === '') return 'no version in the marketplace entry';
-  // Another source type installs from its own fields (repo, package), not from the url that this check reads.
-  if (plugin.source?.source !== 'url') return 'source.source must be "url"';
-  if (!SOURCE_URL.test(plugin.source.url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
-  const pin = ['sha', 'path'].find((key) => plugin.source[key] !== undefined);
-  if (pin) return `source.${pin} is set, but this check reads only the root of master or main`;
-  const { ref } = plugin.source;
-  if (ref !== undefined && ref !== `v${plugin.version}`) return `source.ref must be v${plugin.version}`;
+  const { source } = plugin;
+  if (source?.source !== 'url' && source?.source !== 'git-subdir') return 'source.source must be "url" or "git-subdir"';
+  const { url, ref, path } = source;
+  if (!SOURCE_URL.test(url ?? '')) return 'source.url must be https://github.com/buvis/<repo> or <repo>.git';
+  let manifestPath = MANIFEST_PATH;
+  if (source.source === 'git-subdir') {
+    const pin = ['ref', 'sha'].find((key) => source[key] !== undefined);
+    if (pin) return `source.${pin} is not supported for git-subdir`;
+    if (typeof path !== 'string' || path.split('/').some(
+      (part) => !part || part === '.' || part === '..' || /[^A-Za-z0-9._-]/.test(part),
+    )) {
+      return 'source.path must be a safe relative subdirectory';
+    }
+    manifestPath = `${path}/${MANIFEST_PATH}`;
+  } else {
+    const pin = ['sha', 'path'].find((key) => source[key] !== undefined);
+    if (pin) return `source.${pin} is set, but this check reads only the root of master or main`;
+    if (ref !== undefined && ref !== `v${plugin.version}`) return `source.ref must be v${plugin.version}`;
+  }
   let upstream;
   try {
     upstream = ref === undefined
-      ? await upstreamManifest(plugin.source.url, fetchFn)
-      : await tagManifest(plugin.source.url, ref, fetchFn);
+      ? await upstreamManifest(url, manifestPath, fetchFn)
+      : await tagManifest(url, ref, fetchFn);
   } catch (err) {
     return err.message;
   }
