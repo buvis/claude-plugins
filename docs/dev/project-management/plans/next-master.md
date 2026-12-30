@@ -22,7 +22,7 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
    A local tag `v<version>` that exists before the release leaves a release commit and no recovery text.
 6. Replace the loupe release script with the shared shim, in claude-loupe (QA finding 5)
 7. Fix the warden publish workflow and explain the v3.0.x tags, in claude-warden (QA findings 6 and 20)
-8. Write a PRD: the release commit takes only declared files, and the marketplace entry must match the repo (QA findings 8 and 14)
+8. Write a PRD: the release commit takes only declared files, and the marketplace entry must match the repo (QA findings 8 and 14) DONE 2026-12-30.
    PRD 00009 is in `prds/backlog/00009-release-declared-files-and-matching-entry-v1.md`.
    Checked against `scripts/release-plugin` at `4f59003`: both findings are still open (`git add -A`; no origin check).
    A throwaway copy with the PRD's code passed the suite and probes for both findings on 2026-12-30.
