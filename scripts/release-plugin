@@ -32,13 +32,30 @@ PACKAGE_JSON="$REPO_ROOT/package.json"
 
 CURRENT_STEP=""
 RELEASE_STAGE=""
+UNTRACKED_NOTE="The next release stops when untracked files remain: remove them or put them in .gitignore."
+# Recovery of a release commit and tag v$VERSION that are not on origin.
+print_tagged_recovery() {
+  echo "[release] Undo in $REPO_ROOT, then run the release again: git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). $UNTRACKED_NOTE" >&2
+  echo "[release] Finish by hand: in $REPO_ROOT push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to version $VERSION and its source.ref to v$VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
+}
+# Recovery of a release commit without its tag.
+print_committed_recovery() {
+  echo "[release] Undo in $REPO_ROOT, then run the release again: git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). $UNTRACKED_NOTE" >&2
+}
 report_partial() {
   case "$RELEASE_STAGE" in
+    stamping)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release changed files in $REPO_ROOT. No release commit and no tag v$VERSION exist." >&2
+      echo "[release] Undo in $REPO_ROOT, then run the release again: git reset, then git checkout -- . (git reset unstages what the release staged; not reset --hard: it deletes files that the release created). $UNTRACKED_NOTE" >&2
+      ;;
+    committed)
+      echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit was created in $REPO_ROOT. Tag v$VERSION is not created and nothing is pushed." >&2
+      print_committed_recovery
+      ;;
     tagged)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after the release commit and tag v$VERSION were created in $REPO_ROOT. The push of master failed." >&2
       echo "[release] Check first, in $REPO_ROOT: git fetch origin, then git log -1 --format=%s origin/master..master. If it prints nothing, the release commit is on origin: do not undo, and finish by hand from \"push origin v$VERSION\". If it prints \"chore: release v$VERSION\", undo or finish by hand." >&2
-      echo "[release] Undo in $REPO_ROOT, then run the release again: git tag -d v$VERSION, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." >&2
-      echo "[release] Finish by hand: in $REPO_ROOT push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v$VERSION, then in $MARKETPLACE_ROOT set the $PLUGIN_NAME entry in .claude-plugin/marketplace.json to version $VERSION and its source.ref to v$VERSION, commit \"chore: bump $PLUGIN_NAME to v$VERSION\", push origin master, then in $REPO_ROOT run dev/bin/release publish $VERSION. Stop at the first step that fails." >&2
+      print_tagged_recovery
       ;;
     master-pushed)
       echo "[release] PARTIAL: step \"$CURRENT_STEP\" failed after $PLUGIN_NAME master was pushed. Tag v$VERSION is not pushed and the central marketplace is not bumped." >&2
@@ -162,6 +179,24 @@ if [ "$BRANCH" != "master" ]; then
   echo "Error: plugin repo is on branch '${BRANCH:-(detached HEAD)}' - release only from master" >&2
   exit 1
 fi
+# Before the pull and the [Unreleased] check: after a failed push the pull can
+# stop on a diverged master, and the stamped CHANGELOG has no entries.
+git -C "$REPO_ROOT" fetch -q origin master
+UNPUSHED_RELEASE=$(grep -m1 -E '^chore: release v[0-9]+\.[0-9]+\.[0-9]+$' \
+  < <(git -C "$REPO_ROOT" log --format=%s origin/master..master) || true)
+if [ -n "$UNPUSHED_RELEASE" ]; then
+  VERSION="${UNPUSHED_RELEASE#chore: release v}"
+  echo "Error: master has the commit \"$UNPUSHED_RELEASE\" that origin/master does not have - an earlier release stopped before its push" >&2
+  HEAD_SHA=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  if [ "$(git -C "$REPO_ROOT" log -1 --format=%s)" != "$UNPUSHED_RELEASE" ]; then
+    echo "[release] Other commits follow the release commit, so no undo applies: check git log --oneline origin/master..master in $REPO_ROOT and remove the release commit by hand." >&2
+  elif [ "$(git -C "$REPO_ROOT" rev-parse -q --verify "refs/tags/v$VERSION^{commit}" || true)" = "$HEAD_SHA" ]; then
+    print_tagged_recovery
+  else
+    print_committed_recovery
+  fi
+  exit 1
+fi
 git -C "$REPO_ROOT" pull --ff-only origin master
 
 step "checking CHANGELOG.md has [Unreleased] entries"
@@ -192,8 +227,17 @@ VERSION="$MAJ.$MIN.$PAT"
 DATE=$(date +%Y-%m-%d)
 echo "[release]   $CURRENT -> $VERSION"
 
+# A tag that exists already makes the tag step fail after the release commit.
+step "checking tag v$VERSION does not exist"
+if EXISTING_TAG=$(git -C "$REPO_ROOT" log -1 --format='%h %s' "refs/tags/v$VERSION" -- 2>/dev/null); then
+  echo "Error: tag v$VERSION exists already in $REPO_ROOT and points to $EXISTING_TAG, while plugin.json has $CURRENT" >&2
+  echo "[release] Check git ls-remote --tags origin v$VERSION. If it prints a line, v$VERSION is released: set the version in plugin.json to $VERSION. If it prints nothing, delete the stale local tag with git tag -d v$VERSION, then run the release again." >&2
+  exit 1
+fi
+
 # --- Release ---
 
+RELEASE_STAGE="stamping"
 step "stamping CHANGELOG.md with v$VERSION ($DATE)"
 awk -v ver="$VERSION" -v date="$DATE" '
   /^## \[Unreleased\]/ { print; print ""; print "## [" ver "] - " date; next }
@@ -211,7 +255,7 @@ jq --arg name "$PLUGIN_NAME" --arg v "$VERSION" '
 ' "$SELF_MARKETPLACE" > "$SELF_MARKETPLACE.tmp"
 mv "$SELF_MARKETPLACE.tmp" "$SELF_MARKETPLACE"
 SELF_STAMPED=$(jq -r --arg name "$PLUGIN_NAME" '.plugins[] | select(.name == $name).version' "$SELF_MARKETPLACE")
-[ "$SELF_STAMPED" = "$VERSION" ] || { echo "Error: no entry named $PLUGIN_NAME in $SELF_MARKETPLACE" >&2; exit 1; }
+[ "$SELF_STAMPED" = "$VERSION" ] || { echo "Error: no entry named $PLUGIN_NAME in $SELF_MARKETPLACE" >&2; report_partial; exit 1; }
 
 if [ -f "$PACKAGE_JSON" ]; then
   step "bumping package.json to v$VERSION"
@@ -227,6 +271,7 @@ fi
 step "committing release v$VERSION"
 git -C "$REPO_ROOT" add -A
 git -C "$REPO_ROOT" commit -m "chore: release v$VERSION"
+RELEASE_STAGE="committed"
 
 step "tagging v$VERSION"
 git -C "$REPO_ROOT" tag -a "v$VERSION" -m "v$VERSION"

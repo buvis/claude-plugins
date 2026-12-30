@@ -220,6 +220,19 @@ assert_lines_in_order "plugin-master-push-rejected" "$err" \
   "[release] Finish by hand: in $plugin push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
 assert_exit_nonzero "plugin-master-push-rejected" "$status"
 
+# A rerun before the undo names the unpushed release commit and its recovery,
+# not "[Unreleased] section empty", and changes nothing.
+release_sha=$(git -C "$plugin" rev-parse HEAD)
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "plugin-master-push-rejected (rerun before undo)" "$status" 1
+assert_lines_in_order "plugin-master-push-rejected (rerun before undo)" "$err" \
+  "Error: master has the commit \"chore: release v0.1.1\" that origin/master does not have - an earlier release stopped before its push" \
+  "[release] Undo in $plugin, then run the release again: git tag -d v0.1.1, then git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore." \
+  "[release] Finish by hand: in $plugin push origin master (only when git log --oneline master..origin/master prints nothing; if it prints a line, origin moved: undo), then push origin v0.1.1, then in $market set the demo entry in .claude-plugin/marketplace.json to version 0.1.1 and its source.ref to v0.1.1, commit \"chore: bump demo to v0.1.1\", push origin master, then in $plugin run dev/bin/release publish 0.1.1. Stop at the first step that fails."
+assert_not_contains "plugin-master-push-rejected (rerun before undo)" "[Unreleased] section empty" "$err"
+[ "$(git -C "$plugin" rev-parse HEAD)" = "$release_sha" ] \
+  || fail "plugin-master-push-rejected (rerun before undo)" "HEAD still the release commit" "$err"
+
 # The printed check and undo, run to the letter, leave a repo that releases
 # again. Without the undo the rerun stopped at "[Unreleased] section empty".
 rm "$case_dir/plugin.git/hooks/pre-receive"
@@ -890,6 +903,144 @@ assert_contains "recovery text names version and ref" "to version 0.1.1 and its 
 assert_not_contains "recovery text names version and ref" "to 0.1.1, commit" "$err"
 [ "$(grep -c 'to version \$VERSION and its source.ref to v\$VERSION, commit' "$REAL_RELEASE_SCRIPT")" = "3" ] \
   || fail "recovery text names version and ref" "three stages carry the new wording" "$err"
+
+# --- Case 31: origin moves after a failed master push - the rerun names the
+# release commit before the pull stops on the diverged master ---
+case_dir="$ROOT/unpushed-release-origin-moved"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+printf '#!/bin/sh\nexit 1\n' > "$case_dir/plugin.git/hooks/pre-receive"
+chmod +x "$case_dir/plugin.git/hooks/pre-receive"
+out="$ROOT/case31.out"; err="$ROOT/case31.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "unpushed-release-origin-moved (first run)" "$status"
+rm "$case_dir/plugin.git/hooks/pre-receive"
+scratch="$case_dir/scratch-clone"
+git clone -q "$case_dir/plugin.git" "$scratch"
+echo "remote" > "$scratch/remote.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q -m "remote commit"
+git -C "$scratch" push -q origin master
+
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "unpushed-release-origin-moved" "$status" 1
+assert_contains "unpushed-release-origin-moved" "Error: master has the commit \"chore: release v0.1.1\" that origin/master does not have" "$err"
+assert_contains "unpushed-release-origin-moved" "[release] Undo in $plugin, then run the release again: git tag -d v0.1.1, then git reset HEAD~1" "$err"
+assert_not_contains "unpushed-release-origin-moved" "FAILED during" "$err"
+
+# A commit after the release commit: the printed undo would drop it.
+echo "later" > "$plugin/later.txt"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "later commit"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "unpushed-release-not-head" "$status" 1
+assert_contains "unpushed-release-not-head" "[release] Other commits follow the release commit, so no undo applies: check git log --oneline origin/master..master in $plugin and remove the release commit by hand." "$err"
+assert_not_contains "unpushed-release-not-head" "git reset HEAD~1" "$err"
+
+# --- Case 32: a local tag v<next> exists before the release - refused before
+# any change, with the way out ---
+case_dir="$ROOT/stale-local-tag"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+git -C "$plugin" tag -a v0.1.1 -m "stale"
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+head_sha=$(git -C "$plugin" rev-parse HEAD)
+out="$ROOT/case32.out"; err="$ROOT/case32.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "stale-local-tag" "$status" 1
+assert_contains "stale-local-tag" "Error: tag v0.1.1 exists already in $plugin and points to $(git -C "$plugin" rev-parse --short HEAD) init, while plugin.json has 0.1.0" "$err"
+assert_contains "stale-local-tag" "[release] Check git ls-remote --tags origin v0.1.1. If it prints a line, v0.1.1 is released: set the version in plugin.json to 0.1.1. If it prints nothing, delete the stale local tag with git tag -d v0.1.1, then run the release again." "$err"
+assert_nothing_released "stale-local-tag" "$market_sha"
+[ "$(git -C "$plugin" rev-parse HEAD)" = "$head_sha" ] || fail "stale-local-tag" "no release commit" "$err"
+[ -z "$(git -C "$plugin" status --porcelain)" ] || fail "stale-local-tag" "a clean working tree" "$err"
+git -C "$plugin" tag -d v0.1.1 >/dev/null
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "stale-local-tag (rerun after tag -d)" "$status" 0
+assert_contains "stale-local-tag (rerun after tag -d)" "released demo v0.1.1" "$out"
+
+# --- Case 33: release-build fails after the stamp - the printed undo restores
+# a repo that releases again ---
+case_dir="$ROOT/release-build-fails"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+printf '#!/bin/sh\necho built > built.txt\nexit 1\n' > "$plugin/dev/bin/release-build"
+chmod 755 "$plugin/dev/bin/release-build"
+git -C "$plugin" add -A
+git -C "$plugin" commit -q -m "add release-build"
+git -C "$plugin" push -q origin master
+market_sha=$(git --git-dir="$case_dir/market.git" rev-parse master)
+out="$ROOT/case33.out"; err="$ROOT/case33.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "release-build-fails" "$status"
+assert_lines_in_order "release-build-fails" "$err" \
+  "[release] FAILED during: running dev/bin/release-build" \
+  "[release] PARTIAL: step \"running dev/bin/release-build\" failed after the release changed files in $plugin. No release commit and no tag v0.1.1 exist." \
+  "[release] Undo in $plugin, then run the release again: git reset, then git checkout -- . (git reset unstages what the release staged; not reset --hard: it deletes files that the release created). The next release stops when untracked files remain: remove them or put them in .gitignore."
+git -C "$plugin" reset -q
+git -C "$plugin" checkout -q -- .
+rm "$plugin/built.txt"
+assert_nothing_released "release-build-fails" "$market_sha"
+printf '#!/bin/sh\nexit 0\n' > "$plugin/dev/bin/release-build"
+git -C "$plugin" commit -q -am "fix release-build"
+git -C "$plugin" push -q origin master
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "release-build-fails (rerun after undo)" "$status" 0
+assert_contains "release-build-fails (rerun after undo)" "released demo v0.1.1" "$out"
+
+# --- Case 34: the release commit fails after git add -A staged the files ---
+case_dir="$ROOT/release-commit-fails"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+printf '#!/bin/sh\nexit 1\n' > "$plugin/.git/hooks/pre-commit"
+chmod +x "$plugin/.git/hooks/pre-commit"
+out="$ROOT/case34.out"; err="$ROOT/case34.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "release-commit-fails" "$status"
+assert_lines_in_order "release-commit-fails" "$err" \
+  "[release] FAILED during: committing release v0.1.1" \
+  "[release] PARTIAL: step \"committing release v0.1.1\" failed after the release changed files in $plugin. No release commit and no tag v0.1.1 exist."
+rm "$plugin/.git/hooks/pre-commit"
+git -C "$plugin" reset -q
+git -C "$plugin" checkout -q -- .
+[ -z "$(git -C "$plugin" status --porcelain --untracked-files=normal)" ] \
+  || fail "release-commit-fails" "a clean working tree after the undo" "$err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "release-commit-fails (rerun after undo)" "$status" 0
+assert_contains "release-commit-fails (rerun after undo)" "released demo v0.1.1" "$out"
+
+# --- Case 35: the tag step fails after the release commit ---
+case_dir="$ROOT/tag-step-fails"
+setup_fixture "$case_dir" yes
+plugin="$case_dir/plugin"
+market="$case_dir/market"
+# A held ref lock makes git tag fail, as a full disk or a crash would.
+mkdir -p "$plugin/.git/refs/tags"
+touch "$plugin/.git/refs/tags/v0.1.1.lock"
+out="$ROOT/case35.out"; err="$ROOT/case35.err"
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_nonzero "tag-step-fails" "$status"
+committed_recovery="[release] Undo in $plugin, then run the release again: git reset HEAD~1, then git checkout -- . (not reset --hard: it deletes files that the release commit took in). The next release stops when untracked files remain: remove them or put them in .gitignore."
+assert_lines_in_order "tag-step-fails" "$err" \
+  "[release] FAILED during: tagging v0.1.1" \
+  "[release] PARTIAL: step \"tagging v0.1.1\" failed after the release commit was created in $plugin. Tag v0.1.1 is not created and nothing is pushed." \
+  "$committed_recovery"
+# The rerun names the release commit with the same undo.
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "tag-step-fails (rerun before undo)" "$status" 1
+assert_lines_in_order "tag-step-fails (rerun before undo)" "$err" \
+  "Error: master has the commit \"chore: release v0.1.1\" that origin/master does not have - an earlier release stopped before its push" \
+  "$committed_recovery"
+assert_not_contains "tag-step-fails (rerun before undo)" "git tag -d" "$err"
+rm "$plugin/.git/refs/tags/v0.1.1.lock"
+git -C "$plugin" reset -q HEAD~1
+git -C "$plugin" checkout -q -- .
+run_release "$plugin" "$out" "$err"; status=$?
+assert_exit_eq "tag-step-fails (rerun after undo)" "$status" 0
+assert_contains "tag-step-fails (rerun after undo)" "released demo v0.1.1" "$out"
 
 echo "All release-plugin partial-release report cases passed."
 exit 0

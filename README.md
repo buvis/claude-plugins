@@ -19,7 +19,9 @@ which bumps the plugin, tags it, publishes its GitHub Release, and updates its e
 [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) - never
 any other plugin's entry. Plugin development expects this repo cloned at
 `../claude-plugins`, beside the plugin repos. A release stops before any
-change unless that clone is on `master` and equal to `origin/master`.
+change unless that clone is on `master` and equal to `origin/master`. It also
+stops before any change when the plugin repo has an unpushed release commit
+or the new tag exists already, and prints how to recover.
 
 `scripts/validate-versions.mjs` (run by CI) checks the name and the version of
 every marketplace entry against the plugin's upstream `plugin.json`. It accepts
