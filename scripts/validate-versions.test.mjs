@@ -59,6 +59,51 @@ const RAW = 'https://raw.githubusercontent.com/buvis/claude-demo';
 const pinned = (over = {}) => entry({ source: { source: 'url', url: URL_, ref: 'v1.2.3', ...over } });
 const OK = { name: 'demo', version: '1.2.3' };
 
+const checkupSource = {
+  source: 'git-subdir',
+  url: 'https://github.com/buvis/claude-checkup.git',
+  path: 'dist/claude-checkup',
+};
+const checkup = (over = {}) => entry({ name: 'claude-checkup', source: { ...checkupSource, ...over } });
+
+test('reads the hand-off plugin manifest from its subdirectory on master or main', async () => {
+  const calls = [];
+  const base = 'https://raw.githubusercontent.com/buvis/claude-checkup';
+  const manifest = 'dist/claude-checkup/.claude-plugin/plugin.json';
+  const onMain = async (url) => {
+    calls.push(url);
+    if (url !== `${base}/main/${manifest}`) return { ok: false, status: 404 };
+    return { ok: true, text: async () => JSON.stringify({ name: 'claude-checkup', version: '1.2.3' }) };
+  };
+  assert.deepEqual(await findProblems({ plugins: [checkup()] }, onMain), []);
+  assert.deepEqual(calls, [`${base}/master/${manifest}`, `${base}/main/${manifest}`]);
+});
+
+test('rejects unsafe git-subdir paths before fetching', async () => {
+  const paths = [
+    undefined, null, 123, '', '.', '..', '/dist', 'dist/', 'dist//plugin',
+    'dist/./plugin', 'dist/../plugin', 'dist\\plugin', 'C:/dist', 'dist/%2e%2e',
+    'dist?query', 'dist#fragment', 'dist\n',
+  ];
+  for (const path of paths) {
+    const calls = [];
+    assert.deepEqual(await check(checkup({ path }), OK, calls), [
+      'claude-checkup: source.path must be a safe relative subdirectory',
+    ], `path: ${JSON.stringify(path)}`);
+    assert.deepEqual(calls, [], `path: ${JSON.stringify(path)}`);
+  }
+});
+
+test('rejects git-subdir pins even when the ref matches the version', async () => {
+  for (const [key, value] of [['ref', 'v1.2.3'], ['sha', 'a'.repeat(40)]]) {
+    const calls = [];
+    assert.deepEqual(await check(checkup({ [key]: value }), OK, calls), [
+      `claude-checkup: source.${key} is not supported for git-subdir`,
+    ]);
+    assert.deepEqual(calls, [], key);
+  }
+});
+
 test('rejects a source sha or path, also beside a valid ref', async () => {
   for (const [key, value] of [['sha', 'a'.repeat(40)], ['path', 'plugins/demo']]) {
     for (const ref of [undefined, 'v1.2.3']) {
@@ -146,8 +191,11 @@ test('rejects a source outside the buvis organization and does not fetch it', as
   ];
   for (const url of urls) {
     const calls = [];
-    const problems = await check(entry({ source: { source: 'url', url } }), { name: 'demo', version: '1.2.3' }, calls);
-    assert.deepEqual(problems, ['demo: source.url must be https://github.com/buvis/<repo> or <repo>.git'], String(url));
+    const root = entry({ source: { source: 'url', url } });
+    for (const plugin of [root, checkup({ url })]) {
+      const problems = await check(plugin, OK, calls);
+      assert.deepEqual(problems, [`${plugin.name}: source.url must be https://github.com/buvis/<repo> or <repo>.git`], String(url));
+    }
     assert.deepEqual(calls, [], String(url));
   }
 });
@@ -164,7 +212,7 @@ test('rejects a source of another type and does not fetch it', async () => {
   for (const source of sources) {
     const calls = [];
     const problems = await check(entry({ source }), { name: 'demo', version: '1.2.3' }, calls);
-    assert.deepEqual(problems, ['demo: source.source must be "url"'], JSON.stringify(source));
+    assert.deepEqual(problems, ['demo: source.source must be "url" or "git-subdir"'], JSON.stringify(source));
     assert.deepEqual(calls, [], JSON.stringify(source));
   }
 });
