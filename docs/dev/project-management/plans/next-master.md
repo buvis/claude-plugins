@@ -23,4 +23,10 @@ Follow-ups of the backlog review of 2026-12-10. Report: `docs/dev/project-manage
 6. Replace the loupe release script with the shared shim, in claude-loupe (QA finding 5)
 7. Fix the warden publish workflow and explain the v3.0.x tags, in claude-warden (QA findings 6 and 20)
 8. Write a PRD: the release commit takes only declared files, and the marketplace entry must match the repo (QA findings 8 and 14)
+   PRD 00009 is in `prds/backlog/00009-release-declared-files-and-matching-entry-v1.md`.
+   Checked against `scripts/release-plugin` at `4f59003`: both findings are still open (`git add -A`; no origin check).
+   A throwaway copy with the PRD's code passed the suite and probes for both findings on 2026-12-30.
 9. The person decides a new name for claude-checkup, which the plugin validator reserves (QA finding 10)
+10. Run PRD 00009 (release only declared files, entry must match origin) with autopilot
+11. After PRD 00009: add dev/release-outputs in claude-warden and claude-checkup
+    Paths: `dist` in claude-warden, `dist/claude-checkup` in claude-checkup. Their release-build rewrites tracked files.
